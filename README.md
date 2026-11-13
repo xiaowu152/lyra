@@ -2,76 +2,115 @@
 
 > 名义上是 weios，心里是 Linux。
 
-Lweios 保留了 weios 的启动画面、抗锯齿字体和终端手感，但**内核换成了现成的 Linux 7.2.14**——
-Arch 官方仓库里编译好的 `bzImage`，没有自己编译一行内核代码。
+同一个系统，三个分支。脸还是 weios 的——启动画面、4-bit 抗锯齿字库、终端手感；
+心是 Linux 的——内核、驱动、网络栈、文件系统全部现成，一行内核代码都不用自己写。
 
-## 为什么换心
+| 分支 | 内核 | ISO | 定位 |
+|---|---|---|---|
+| `latest` | Linux **7.3.4**-arch1-1 · Arch 预编译 | 21.2 MB | 上游最新，新驱动新特性 |
+| `stable` | Linux **6.18.63**-2-lts · Arch 预编译 | 20.3 MB | LTS 长期支持，只收修复 |
+| `minimal` | Linux **6.18.63** · 自建 tinyconfig | **4.7 MB** | 最小可运行，单核无模块 |
 
-weios 是自己写的 744 KB 裸机内核：Multiboot2、e1000、TCP/IP、TLS 1.3、浏览器，全部从零。
-它能打开 `https://example.com/`，但每加一个驱动都要重写一遍。
+三个分支共用同一份 `src/`，差异全部收在 `variants/*.mk` 的几行变量里：
+用哪个内核、e1000 是模块还是内建、编完整字库还是精简字库。
 
-Lweios 反过来：内核、驱动、网络栈、文件系统、调度器全部交给 Linux，
-我们只保留"脸"——启动画面、字体、窗口感、终端。这就是"名义上还是 weios"的意思。
+## 三个分支分别怎么来的
 
-## 里面是什么
+**latest** — 从 Arch 官方仓库拿 `linux` 包，`vmlinuz` 和 `e1000.ko` 原样塞进 ISO。
+不 patch、不重编、不签名，`uname -a` 里就是 Arch 自己的编译时间。
 
-| 层 | 来源 |
+**stable** — 同样的做法，换 `linux-lts` 包。6.18 是 LTS 线，只进安全修复和回归修复。
+
+**minimal** — 唯一一个自己编内核的分支，因为发行版内核为"所有硬件"设计，17 MB 起步。
+`tools/build-kernel.sh` 从 `make tinyconfig` 开始，只打开这些：
+
+| 类别 | 打开的东西 |
 |---|---|
-| 内核 | Arch Linux `linux` 7.2.14-arch1-1，编译于 2026-10-30，原样使用 |
-| initramfs | 本项目构建：busybox 1.36.1（静态）+ 自写 init |
-| 图形 | 自写：直接写 `/dev/fb0`，复用 weios 的 4-bit 抗锯齿字库、图标蒙版与绘制代码 |
-| 终端 | 自写：`forkpty` + 终端模拟器，处理基础 ANSI 序列 |
-| 网络 | Arch 原版 `e1000.ko` + busybox `ip`，静态地址 10.0.2.15 |
+| 显示 | `DRM` + `DRM_SIMPLEDRM` + `DRM_FBDEV_EMULATION` + `FRAMEBUFFER_CONSOLE` + `FONT_8x16` |
+| 输入 | `SERIO_I8042` + `KEYBOARD_ATKBD` + `INPUT_EVDEV` |
+| 网络 | `NET` + `INET` + `PACKET` + `E1000`（内建，不是模块） |
+| 文件系统 | `DEVTMPFS` + `DEVTMPFS_MOUNT` + `PROC_FS` + `SYSFS` + `TMPFS` |
+| 启动 | `BLK_DEV_INITRD` + `RD_GZIP` + `BINFMT_ELF` + `BINFMT_SCRIPT` |
+| 进程 | `UNIX98_PTYS` + `FUTEX` + `EPOLL` + `SIGNALFD` + `TIMERFD` + `EVENTFD` |
+| 时间 | `RTC_CLASS` + `RTC_DRV_CMOS` |
 
-自写代码约 1200 行（不含 3.2 MB 自动生成的抗锯齿字库和图标蒙版）。
+关掉的：ACPI、SMP、模块、cgroups、命名空间、审计、SELinux、声音、USB、swap、
+ext4/btrfs/xfs、绝大多数网卡驱动和文件系统。XZ 压缩，`CC_OPTIMIZE_FOR_SIZE`。
+
+结果：**1.9 MB**，比发行版内核小 9 倍，`-j32` 两分半编完。
+
+## 体积构成
+
+| | latest | stable | minimal |
+|---|---|---|---|
+| 内核 | 17.4 MB | 16.5 MB | 1.9 MB |
+| init（静态，含字库） | 4.3 MB | 4.3 MB | 2.0 MB |
+| initramfs.cpio.gz | 2.9 MB | 2.9 MB | 1.9 MB |
+| **ISO** | **21.2 MB** | **20.3 MB** | **4.7 MB** |
+
+minimal 的 init 只有 2.0 MB，是因为字库用了精简档：去掉 24px 标题字库（1.6 MB），
+正文从 GB2312 全集 7544 字收到一级 4536 字（0.8 MB），标题回落到 16px。
+另外 GRUB 只装菜单真正用到的模块——不带 `unicode.pf2`（2.4 MB）、不带 EFI 镜像。
 
 ## 构建
 
+仓库里三个 git 分支，切过去直接 `make iso` 就是对应版本：
+
 ```bash
-cd lweios
-make iso              # 编译 init、打包 initramfs、生成 GRUB ISO
-bash tools/run.sh     # 启动 QEMU（有窗口）
-bash tools/shot.sh /tmp/x.ppm 24   # 无窗口截图，24 秒后抓屏
+git checkout latest    && make iso     # -> lweios-latest.iso
+git checkout stable    && make iso     # -> lweios-stable.iso
+git checkout minimal   && make iso     # -> lweios-minimal.iso
+```
+
+也可以不切分支，用变量指定：
+
+```bash
+make VARIANT=minimal iso
+```
+
+首次构建需要准备内核（`vendor/` 不进 git）：
+
+```bash
+tools/fetch-kernels.sh                 # 下载 latest / stable 的 Arch 内核包
+KSRC=/path/to/linux-6.18.63 tools/build-kernel.sh   # 编 minimal 内核
+```
+
+`fetch-kernels.sh` 从清华镜像拉 `linux-7.3.4.arch1-1` 和 `linux-lts-6.18.63-2`
+两个包，只取 `vmlinuz` 和 `e1000.ko.zst`。
+
+## 运行
+
+```bash
+tools/run.sh            # 默认分支，有窗口
+tools/run.sh minimal    # 指定分支
 ```
 
 等价的手动启动：
 
 ```bash
-qemu-system-x86_64 -cdrom lweios.iso -m 512 -vga std \
+qemu-system-x86_64 -cdrom lweios-minimal.iso -m 512 -vga std \
   -netdev user,id=n0 -device e1000,netdev=n0
 ```
 
 启动后**按任意键**进入终端。`uname -a` 会告诉你真正的心是谁。
 
-## 实测结果
+## 实测
 
 ```
-lweios:/# uname -a
-Linux archlinux 7.2.14-arch1-1 #1 SMP PREEMPT_DYNAMIC Fri, 30 Oct 2026 14:32:40 +0000 x86_64 GNU/Linux
+latest  lweios:/# uname -a
+        Linux lweios 7.3.4-arch1-1 #1 SMP PREEMPT_DYNAMIC Wed, 11 Nov 2026 19:02:39 +0000 x86_64 GNU/Linux
 
-lweios:/# ping -c 2 10.0.2.2
-2 packets transmitted, 2 packets received, 0% packet loss
+stable  lweios:/# uname -a
+        Linux lweios 6.18.63-2-lts #1 SMP PREEMPT_DYNAMIC Wed, 11 Nov 2026 19:03:11 +0000 x86_64 GNU/Linux
 
-lweios:/# nslookup example.com
-Name:    example.com
-Address: 104.20.23.154
-Address: 172.66.147.243
+minimal lweios:/# uname -a
+        Linux lweios 6.18.63 #1 Fri Nov 13 19:42:45 CST 2026 x86_64 GNU/Linux
 ```
 
-`shots/` 下有对应截图。
+三个分支的 `ping -c 2 10.0.2.2` 和 `nslookup example.com` 都通，
+minimal 用的是内建的 e1000，不加载任何模块。
 
-## 和 weios 的分工
-
-| | weios | Lweios |
-|---|---|---|
-| 内核 | 自写，744 KB | Linux 7.2.14，17 MB |
-| 驱动 | e1000 / PS-2 / VBE，手写 | 内核自带，模块化 |
-| 网络 | 自写 TCP/IP + TLS 1.3 | Linux 网络栈 |
-| 浏览器 | 自写渲染器，支持 HTTPS | 不提供（用终端） |
-| 启动 | 约 1 秒 | 约 2 秒（内核 1.8 s） |
-| 扩展性 | 每加一个设备要写驱动 | 加载模块即可 |
-
-两者共用同一套字体与绘制代码，所以看起来是同一个系统。
+截图在 `shots/`：`latest.png`、`stable.png`、`minimal.png`、`minimal-net.png`。
 
 ## 一个踩过的坑
 
@@ -81,25 +120,30 @@ Address: 172.66.147.243
 `src/fb.c` 的 `fb_flush()` 最后一行就是这件事。
 
 另外 `CONFIG_STRICT_DEVMEM` 会拒绝 `mmap(/dev/mem, 0xfd000000)`，
-所以"直接映射显存"这条捷径在 Arch 内核上走不通。
+所以"直接映射显存"这条捷径在发行版内核上走不通。minimal 内核虽然是自己编的，
+但这段代码三个分支共用，没有走另一条路。
 
 ## 已知限制
 
 - initramfs 全在内存里，重启即还原，没有持久化存储
 - 网络是固定 IP（QEMU user net），没有跑 DHCP 客户端
-- 只支持 32bpp framebuffer（当前 simpledrm 的输出格式）
+- 只支持 32bpp framebuffer
 - 终端只处理 ASCII 和少量 ANSI 序列，中文不显示
-- 需要 x86_64 CPU 和 512 MB 内存
-- 用的是 Arch 通用内核，追求"最新"而不是"最小"
+- `minimal` 是单核、无 ACPI、无模块：换硬件要重编内核
+- `latest` / `stable` 的 e1000 模块只认 Intel 82540EM（QEMU `-device e1000`）
 
 ## 目录
 
 ```
 lweios/
-├── src/            init（PID 1）、终端、fb、字体
-├── boot/grub/      grub.cfg
-├── vendor/         Arch 内核、busybox、e1000.ko（预编译，原样使用）
-├── tools/          build.sh / run.sh
-├── shots/    实测截图
-└── lweios.iso      可启动镜像
+├── src/                init（PID 1）、终端、fb、字体、图标
+├── variants/           三个分支的变量：内核、字体档、ISO 名
+├── boot/grub/          grub.cfg 模板（@TITLE@ 由构建替换）
+├── vendor/             预编译内核与模块（fetch-kernels.sh 获取）
+│   ├── latest/         vmlinuz + e1000.ko（7.3.4）
+│   ├── stable/         vmlinuz + e1000.ko（6.18.63-lts）
+│   └── minimal/        bzImage（自建）
+├── tools/              build.sh / build-kernel.sh / fetch-kernels.sh / run.sh / shot.sh
+├── shots/              实测截图
+└── lweios-*.iso        三个分支的可启动镜像
 ```
