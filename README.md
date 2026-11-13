@@ -107,8 +107,8 @@ minimal lweios:/# uname -a
         Linux lweios 6.18.63 #1 Fri Nov 13 19:42:45 CST 2026 x86_64 GNU/Linux
 ```
 
-三个分支的 `ping -c 2 10.0.2.2` 和 `nslookup example.com` 都通，
-minimal 用的是内建的 e1000，不加载任何模块。
+三个分支的网络都实测过：`ping -c 2 10.0.2.2` 收到 2/2 回复，`nslookup example.com`
+解析出 IPv4 与 IPv6 地址。minimal 用的是内建 e1000，不加载任何模块。
 
 截图在 `shots/`：`latest.png`、`stable.png`、`minimal.png`、`minimal-net.png`。
 
