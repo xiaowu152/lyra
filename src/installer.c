@@ -1,0 +1,663 @@
+/* installer.c - graphical installer for Lweios.
+ *
+ * Runs inside the live initramfs, draws with the same framebuffer and font
+ * code as the splash screen, and writes a bootable system onto a disk:
+ *
+ *   LBA 0        GRUB boot.img (446 B) + our MBR partition table
+ *   LBA 1..     GRUB core.img, contiguous, prefix (hd0,msdos1)/boot/grub
+ *   LBA 2048..  one ext2 partition with /boot/vmlinuz, initramfs and grub.cfg
+ *
+ * Everything it needs comes off the CD: /media/boot/{vmlinuz,initramfs.cpio.gz}
+ * and /media/boot/grub/{boot.img,core.img}.  No network, no package manager.
+ */
+#include "types.h"
+#include "fb.h"
+#include "font.h"
+#include "icons.h"
+
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <linux/fs.h>
+#include <linux/input.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/mount.h>
+#include <sys/reboot.h>
+#include <sys/stat.h>
+#include <sys/sysmacros.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#define C_BG      rgb(8, 11, 20)
+#define C_PANEL   rgb(17, 22, 37)
+#define C_PANEL2  rgb(23, 30, 48)
+#define C_LINE    rgb(36, 45, 68)
+#define C_TEXT    rgb(232, 238, 250)
+#define C_DIM     rgb(120, 140, 175)
+#define C_ACCENT  rgb(88, 156, 240)
+#define C_GREEN   rgb(86, 196, 154)
+#define C_AMBER   rgb(222, 174, 96)
+#define C_RED     rgb(226, 112, 104)
+
+/* the lean atlas has no 24px face; headings fall back to 16px */
+#ifdef FONT_LEAN
+#define HEADF (&g_font_body)
+#else
+#define HEADF (&g_font_head)
+#endif
+
+#define MAX_DISKS 8
+#define PART_LBA  2048
+#define MOUNT_SRC "/media"
+#define MOUNT_DST "/mnt"
+
+typedef struct {
+    char name[16];              /* "sda" */
+    unsigned long long sectors;
+    unsigned long long bytes;
+} Disk;
+
+typedef struct {
+    int page;                   /* 0 pick, 1 confirm, 2 install, 3 done, 4 fail */
+    int sel;
+    int step;                   /* index of the running step */
+    int state[5];               /* 0 pending, 1 running, 2 done, 3 failed */
+    int pct;                    /* -1 = busy, no number */
+    char msg[200];
+} UI;
+
+static Disk g_disks[MAX_DISKS];
+static int g_ndisks;
+static UI g_ui;
+static unsigned long long g_start_sectors;
+static char g_dev[32];          /* "/dev/sda" */
+static char g_part[40];         /* "/dev/sda1" */
+
+static const char *STEP_NAME[5] = {
+    "写入引导记录", "创建 ext2 文件系统", "复制内核", "复制 initramfs", "写入启动配置"
+};
+
+/* ------------------------------------------------------------------ */
+/* small helpers                                                       */
+/* ------------------------------------------------------------------ */
+static int read_file(const char *path, char *buf, int max) {
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return -1;
+    int n = (int)read(fd, buf, max - 1);
+    close(fd);
+    if (n < 0) return -1;
+    buf[n] = 0;
+    while (n > 0 && (buf[n - 1] == '\n' || buf[n - 1] == '\r' || buf[n - 1] == ' '))
+        buf[--n] = 0;
+    return n;
+}
+
+static void human_size(unsigned long long b, char *out, int n) {
+    if (b >= 1000000000ULL)
+        snprintf(out, n, "%.1f GB", (double)b / 1000000000.0);
+    else if (b >= 1000000ULL)
+        snprintf(out, n, "%.0f MB", (double)b / 1000000.0);
+    else
+        snprintf(out, n, "%.0f KB", (double)b / 1000.0);
+}
+
+static int scan_disks(void) {
+    DIR *d = opendir("/sys/block");
+    if (!d) return 0;
+    struct dirent *e;
+    g_ndisks = 0;
+    while ((e = readdir(d)) && g_ndisks < MAX_DISKS) {
+        /* only real disks: sda/sdb, vda/vdb.  sr0 is the CD, loop/ram are noise */
+        if (!((e->d_name[0] == 's' || e->d_name[0] == 'v') && e->d_name[1] == 'd'))
+            continue;
+        char p[128], buf[64];
+        snprintf(p, sizeof p, "/sys/block/%s/size", e->d_name);
+        if (read_file(p, buf, sizeof buf) <= 0) continue;
+        unsigned long long sec = strtoull(buf, NULL, 10);
+        if (!sec) continue;
+        snprintf(p, sizeof p, "/sys/block/%s/removable", e->d_name);
+        if (read_file(p, buf, sizeof buf) > 0 && buf[0] == '1') continue;
+        snprintf(g_disks[g_ndisks].name, sizeof g_disks[0].name, "%s", e->d_name);
+        g_disks[g_ndisks].sectors = sec;
+        g_disks[g_ndisks].bytes = sec * 512ULL;
+        g_ndisks++;
+    }
+    closedir(d);
+    return g_ndisks;
+}
+
+/* ------------------------------------------------------------------ */
+/* drawing                                                             */
+/* ------------------------------------------------------------------ */
+static void page_bg(int step) {
+    fb_clear(C_BG);
+    draw_text(72, 34, "安装程序", C_DIM, &g_font_body);
+    draw_text(68, 64, "Lweios", C_TEXT, &g_font_brand);
+    draw_text(72, 140, "把一个能自己启动的 Lweios 写进硬盘，之后不再需要这张光盘",
+              C_DIM, &g_font_body);
+
+    /* three-step indicator */
+    static const char *labels[3] = { "选择磁盘", "确认", "安装" };
+    int x = 72;
+    for (int i = 0; i < 3; i++) {
+        int on = (i <= step);
+        fill_circle(x + 5, 190, 5, on ? C_ACCENT : C_LINE);
+        draw_text(x + 18, 182, labels[i], on ? C_TEXT : C_DIM, &g_font_body);
+        x += 18 + text_width(labels[i], &g_font_body) + 30;
+    }
+}
+
+static void card(int x, int y, int w, int h) {
+    fill_round_alpha(x + 2, y + 8, w, h, 16, rgb(0, 0, 0), 90);
+    fill_round(x, y, w, h, 16, C_PANEL);
+    stroke_round(x, y, w, h, 16, C_LINE, 255);
+}
+
+static void hint(const char *s) {
+    int w = text_width(s, &g_font_body);
+    draw_text((g_fb.w - w) / 2, g_fb.h - 40, s, C_DIM, &g_font_body);
+}
+
+static void draw_disk_glyph(int x, int y, u32 c) {
+    fill_round(x, y, 26, 20, 4, c);
+    fill_round(x + 3, y + 4, 20, 4, 2, rgb(0, 0, 0));
+    fill_circle(x + 22, y + 15, 2, rgb(0, 0, 0));
+}
+
+static void draw_pick(void) {
+    page_bg(0);
+    int cx = 72, cy = 228, cw = g_fb.w - 144, ch = 400;
+    card(cx, cy, cw, ch);
+    draw_text(cx + 28, cy + 18, "选择要安装的磁盘", C_TEXT, HEADF);
+    draw_text(cx + 28, cy + 58, "整块磁盘会被重新分区，上面原有的数据会全部消失",
+              C_DIM, &g_font_body);
+
+    for (int i = 0; i < g_ndisks && i < 4; i++) {
+        int iy = cy + 96 + i * 70;
+        int on = (i == g_ui.sel);
+        if (on) {
+            fill_round(cx + 20, iy, cw - 40, 62, 12, C_PANEL2);
+            fill_round(cx + 20, iy + 10, 3, 42, 2, C_ACCENT);
+        }
+        char dev[64], sz[32];
+        snprintf(dev, sizeof dev, "/dev/%.20s", g_disks[i].name);
+        human_size(g_disks[i].bytes, sz, sizeof sz);
+        draw_disk_glyph(cx + 44, iy + 21, on ? C_ACCENT : C_DIM);
+        draw_text(cx + 84, iy + 8, dev, on ? C_TEXT : rgb(200, 210, 228), &g_font_body);
+        draw_text(cx + 84, iy + 34, sz, C_DIM, &g_font_small);
+        if (on)
+            draw_text(cx + cw - 132, iy + 20, "即将擦除", C_AMBER, &g_font_body);
+    }
+    if (!g_ndisks)
+        draw_text(cx + 28, cy + 150, "没有找到硬盘。请在虚拟机里加一块磁盘后重试。",
+                  C_AMBER, &g_font_body);
+    else if (g_ndisks > 4)
+        draw_text(cx + 28, cy + 372, "还有更多磁盘未显示，这个版本只列出前四块。",
+                  C_DIM, &g_font_body);
+    hint("↑ ↓ 选择磁盘    Enter 继续    Esc 返回");
+}
+
+static void draw_confirm(void) {
+    page_bg(1);
+    int cx = 72, cy = 228, cw = g_fb.w - 144, ch = 400;
+    card(cx, cy, cw, ch);
+
+    /* amber warning badge */
+    fill_circle(cx + 56, cy + 58, 21, rgb(64, 50, 22));
+    draw_text(cx + 47, cy + 42, "!", C_AMBER, HEADF);
+    draw_text(cx + 92, cy + 24, "确定要安装到这块磁盘吗？", C_TEXT, HEADF);
+    draw_text(cx + 92, cy + 64, "这一步无法撤销，磁盘上原有的数据会全部丢失。",
+              C_AMBER, &g_font_body);
+
+    char sz[32];
+    human_size(g_disks[g_ui.sel].bytes, sz, sizeof sz);
+    int ty = cy + 122;
+    fill_rect(cx + 28, ty - 12, cw - 56, 1, C_LINE);
+
+    char dev[64];
+    snprintf(dev, sizeof dev, "/dev/%.20s", g_disks[g_ui.sel].name);
+    static const char *k[5] = { "磁盘", "容量", "分区方案", "引导方式", "预计占用" };
+    const char *v[5];
+    char vb[2][48];
+    v[0] = dev;
+    v[1] = sz;
+    v[2] = "MBR · 单分区 ext2 · 1 MiB 对齐";
+    v[3] = "GRUB 2（BIOS）";
+    snprintf(vb[0], sizeof vb[0], "约 21 MB（内核 + initramfs）");
+    v[4] = vb[0];
+    for (int i = 0; i < 5; i++) {
+        draw_text(cx + 28, ty + 10 + i * 40, k[i], C_DIM, &g_font_body);
+        draw_text(cx + 150, ty + 10 + i * 40, v[i], C_TEXT, &g_font_body);
+    }
+
+    hint("Enter 开始安装    Esc 重新选择");
+}
+
+static void draw_seg(int x0, int y0, int x1, int y1, int w, u32 c) {
+    int dx = x1 - x0, dy = y1 - y0;
+    int n = dx > 0 ? dx : -dx;
+    int ay = dy > 0 ? dy : -dy;
+    if (ay > n) n = ay;
+    if (n == 0) { fill_rect(x0, y0, w, w, c); return; }
+    for (int i = 0; i <= n; i++)
+        fill_rect(x0 + dx * i / n - w / 2, y0 + dy * i / n - w / 2, w, w, c);
+}
+
+static void draw_check(int cx, int cy, u32 c) {
+    draw_seg(cx - 12, cy + 1, cx - 3, cy + 10, 4, c);
+    draw_seg(cx - 3, cy + 10, cx + 13, cy - 9, 4, c);
+}
+
+static void draw_install_page(void) {
+    page_bg(2);
+    int cx = 72, cy = 228, cw = g_fb.w - 144, ch = 400;
+    card(cx, cy, cw, ch);
+    draw_text(cx + 28, cy + 18, "正在安装", C_TEXT, HEADF);
+
+    for (int i = 0; i < 5; i++) {
+        int iy = cy + 76 + i * 50;
+        int st = g_ui.state[i];
+        if (st == 2) {
+            fill_circle(cx + 46, iy + 14, 10, rgb(24, 54, 46));
+            draw_check(cx + 46, iy + 14, C_GREEN);
+        } else if (st == 1) {
+            fill_circle(cx + 46, iy + 14, 10, rgb(24, 42, 74));
+            fill_circle(cx + 46, iy + 14, 4, C_ACCENT);
+        } else if (st == 3) {
+            fill_circle(cx + 46, iy + 14, 10, rgb(62, 28, 26));
+            draw_text(cx + 41, iy + 3, "x", C_RED, &g_font_body);
+        } else {
+            stroke_round(cx + 38, iy + 6, 17, 17, 8, C_LINE, 255);
+        }
+        u32 col = st == 3 ? C_RED : (st == 0 ? C_DIM : C_TEXT);
+        draw_text(cx + 76, iy, STEP_NAME[i], col, &g_font_body);
+
+        if (st == 1 && g_ui.pct >= 0) {
+            char pb[16];
+            snprintf(pb, sizeof pb, "%d%%", g_ui.pct);
+            draw_text(cx + cw - 92, iy, pb, C_ACCENT, &g_font_body);
+        }
+        if (i < 4) fill_rect(cx + 76, iy + 30, cw - 148, 1, rgb(28, 35, 55));
+    }
+
+    /* progress bar: each step owns a fifth of the track */
+    int bx = cx + 76, by = cy + 344, bw = cw - 176;
+    fill_round(bx, by, bw, 8, 4, rgb(28, 35, 55));
+    int pct = 0;
+    for (int i = 0; i < 5; i++) {
+        if (g_ui.state[i] == 2) pct += 20;
+        else if (g_ui.state[i] == 1 && g_ui.pct > 0) pct += g_ui.pct * 20 / 100;
+    }
+    int filled = bw * pct / 100;
+    if (filled > bw) filled = bw;
+    if (filled > 2) fill_round(bx, by, filled, 8, 4, C_ACCENT);
+
+    if (g_ui.msg[0])
+        draw_text(cx + 28, cy + 366, g_ui.msg, C_RED, &g_font_body);
+    hint("安装期间请不要断电");
+}
+
+static void draw_done(void) {
+    page_bg(2);
+    int cx = 72, cy = 228, cw = g_fb.w - 144, ch = 400;
+    card(cx, cy, cw, ch);
+    int mid = cx + cw / 2;
+
+    fill_circle(mid, cy + 92, 40, rgb(24, 54, 46));
+    draw_check(mid, cy + 92, C_GREEN);
+
+    const char *t = "安装完成";
+    draw_text(mid - text_width(t, HEADF) / 2, cy + 154, t, C_TEXT, HEADF);
+
+    char line[220];
+    snprintf(line, sizeof line, "Lweios 已经写入 %s，可以直接从这块磁盘启动。", g_dev);
+    draw_text(mid - text_width(line, &g_font_body) / 2, cy + 204, line, C_TEXT, &g_font_body);
+
+    const char *l2 = "在虚拟机里把这块盘设为第一启动项，或者直接拔掉光盘。";
+    draw_text(mid - text_width(l2, &g_font_body) / 2, cy + 240, l2, C_DIM, &g_font_body);
+    const char *l3 = "原来的光盘仍然可以继续使用，安装没有修改它。";
+    draw_text(mid - text_width(l3, &g_font_body) / 2, cy + 266, l3, C_DIM, &g_font_body);
+
+    hint("Enter 立即重启    Esc 留在光盘系统");
+}
+
+static void draw_fail(void) {
+    page_bg(2);
+    int cx = 72, cy = 228, cw = g_fb.w - 144, ch = 400;
+    card(cx, cy, cw, ch);
+    fill_circle(cx + 56, cy + 56, 21, rgb(62, 28, 26));
+    draw_text(cx + 47, cy + 40, "!", C_RED, HEADF);
+    draw_text(cx + 92, cy + 22, "安装失败", C_TEXT, HEADF);
+    draw_text(cx + 92, cy + 62, g_ui.msg, C_RED, &g_font_body);
+    draw_text(cx + 28, cy + 140, "已经写入的内容不会影响光盘系统，可以重新试一次。",
+              C_DIM, &g_font_body);
+    draw_text(cx + 28, cy + 168, "如果反复失败，检查虚拟机是否真的挂了一块硬盘。",
+              C_DIM, &g_font_body);
+    hint("Esc 返回    Enter 重新选择磁盘");
+}
+
+/* ------------------------------------------------------------------ */
+/* keyboard                                                            */
+/* ------------------------------------------------------------------ */
+static int wait_key(int fd, int *val) {
+    struct input_event ev;
+    for (;;) {
+        ssize_t n = read(fd, &ev, sizeof ev);
+        if (n == (ssize_t)sizeof ev && ev.type == EV_KEY &&
+            (ev.value == 1 || ev.value == 2)) {
+            *val = ev.value;
+            return ev.code;
+        }
+        usleep(6000);
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* installation                                                        */
+/* ------------------------------------------------------------------ */
+static void repaint(void) {
+    switch (g_ui.page) {
+    case 0: draw_pick(); break;
+    case 1: draw_confirm(); break;
+    case 2: draw_install_page(); break;
+    case 3: draw_done(); break;
+    default: draw_fail(); break;
+    }
+    fb_flush();
+}
+
+static void set_step(int i, int st, int pct) {
+    g_ui.step = i;
+    g_ui.state[i] = st;
+    g_ui.pct = pct;
+    repaint();
+}
+
+static int write_boot_area(int dfd, const char *src_dir) {
+    char *boot = malloc(4096);
+    char *core = NULL;
+    if (!boot) return -1;
+    char p[128];
+    snprintf(p, sizeof p, "%s/boot/grub/boot.img", src_dir);
+    int bn = read_file(p, boot, 4096);
+    if (bn <= 0) { free(boot); return -1; }
+
+    snprintf(p, sizeof p, "%s/boot/grub/core.img", src_dir);
+    int cfd = open(p, O_RDONLY);
+    if (cfd < 0) { free(boot); return -1; }
+    off_t csz = lseek(cfd, 0, SEEK_END);
+    lseek(cfd, 0, SEEK_SET);
+    if (csz <= 0 || csz > 1024 * 1024) { close(cfd); free(boot); return -1; }
+    core = malloc(csz);
+    if (!core || read(cfd, core, csz) != csz) { close(cfd); free(boot); free(core); return -1; }
+    close(cfd);
+
+    unsigned char sec[512];
+    memset(sec, 0, sizeof sec);
+    memcpy(sec, boot, bn < 446 ? (size_t)bn : 446);
+
+    unsigned char *e = sec + 446;
+    e[0] = 0x80;                         /* bootable */
+    e[1] = 0x00; e[2] = 0x21; e[3] = 0x00; /* CHS start: head 32, sector 33, cyl 0 */
+    e[4] = 0x83;                         /* Linux */
+    e[5] = 0xFE; e[6] = 0xFF; e[7] = 0xFF; /* CHS end: max */
+    unsigned int start = PART_LBA;
+    unsigned int len = (unsigned int)(g_start_sectors - PART_LBA);
+    memcpy(e + 8, &start, 4);
+    memcpy(e + 12, &len, 4);
+    sec[510] = 0x55;
+    sec[511] = 0xAA;
+
+    int ok = 1;
+    if (pwrite(dfd, sec, 512, 0) != 512) ok = 0;
+    if (ok && pwrite(dfd, core, csz, 512) != csz) ok = 0;
+
+    free(boot);
+    free(core);
+    return ok ? 0 : -1;
+}
+
+static int make_partition_node(void) {
+    /* devtmpfs normally creates /dev/sdaN after BLKRRPART, but an initramfs
+       without udev can miss it - fall back to mknod with the numbers sysfs
+       reports for the parent device. */
+    struct stat st;
+    if (stat(g_part, &st) == 0) return 0;
+    char p[128], buf[64];
+    snprintf(p, sizeof p, "/sys/block/%s/dev", g_disks[g_ui.sel].name);
+    if (read_file(p, buf, sizeof buf) <= 0) return -1;
+    int maj = atoi(buf);
+    int min = atoi(strchr(buf, ':') ? strchr(buf, ':') + 1 : "0");
+    unlink(g_part);
+    return mknod(g_part, S_IFBLK | 0600, makedev(maj, min + 1));
+}
+
+static int run_mke2fs(void) {
+    /* busybox mke2fs has no -t option - it only knows ext2 */
+    pid_t pid = fork();
+    if (pid < 0) return -1;
+    if (pid == 0) {
+        int fd = open("/tmp/mkfs.log", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (fd >= 0) { dup2(fd, 1); dup2(fd, 2); close(fd); }
+        execl("/bin/busybox", "busybox", "mke2fs", "-F", "-L", "Lweios", g_part, NULL);
+        _exit(127);
+    }
+    int st = 0;
+    waitpid(pid, &st, 0);
+    if (WIFEXITED(st) && WEXITSTATUS(st) == 0) return 0;
+    /* surface the last line of mke2fs' own complaint */
+    char buf[400];
+    if (read_file("/tmp/mkfs.log", buf, sizeof buf) > 0) {
+        char *last = strrchr(buf, '\n');
+        snprintf(g_ui.msg, sizeof g_ui.msg, "格式化失败：%s",
+                 last && last[1] ? last + 1 : "mke2fs 返回错误");
+    }
+    return -1;
+}
+
+static int copy_file(const char *src, const char *dst, int step) {
+    int in = open(src, O_RDONLY);
+    if (in < 0) { snprintf(g_ui.msg, sizeof g_ui.msg, "打不开 %s", src); return -1; }
+    struct stat st;
+    if (fstat(in, &st) != 0) { close(in); return -1; }
+    int out = open(dst, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (out < 0) { close(in); snprintf(g_ui.msg, sizeof g_ui.msg, "写不了 %s", dst); return -1; }
+
+    char *buf = malloc(1 << 20);
+    if (!buf) { close(in); close(out); return -1; }
+    long long done = 0;
+    int err = 0;
+    for (;;) {
+        ssize_t n = read(in, buf, 1 << 20);
+        if (n < 0) { err = 1; break; }
+        if (n == 0) break;
+        ssize_t off = 0;
+        while (off < n) {
+            ssize_t w = write(out, buf + off, n - off);
+            if (w <= 0) { err = 1; break; }
+            off += w;
+        }
+        if (err) break;
+        done += n;
+        if (st.st_size > 0)
+            set_step(step, 1, (int)(done * 100 / st.st_size));
+    }
+    free(buf);
+    close(in);
+    if (fsync(out) != 0) err = 1;
+    close(out);
+    return err ? -1 : 0;
+}
+
+static int install(const char *src_dir) {
+    snprintf(g_dev, sizeof g_dev, "/dev/%s", g_disks[g_ui.sel].name);
+    snprintf(g_part, sizeof g_part, "%s1", g_dev);
+    g_start_sectors = g_disks[g_ui.sel].sectors;
+
+    /* ---- 1. boot area ---- */
+    set_step(0, 1, -1);
+    int dfd = open(g_dev, O_RDWR);
+    if (dfd < 0) { snprintf(g_ui.msg, sizeof g_ui.msg, "打不开 %s（%s）", g_dev, strerror(errno)); return -1; }
+    if (write_boot_area(dfd, src_dir) != 0) {
+        snprintf(g_ui.msg, sizeof g_ui.msg, "写入引导记录失败（%s）", strerror(errno));
+        close(dfd);
+        return -1;
+    }
+    fsync(dfd);
+    ioctl(dfd, BLKRRPART, 0);
+    close(dfd);
+    set_step(0, 2, 100);
+
+    /* ---- 2. filesystem ---- */
+    set_step(1, 1, -1);
+    usleep(250000);                       /* give devtmpfs a moment to appear */
+    make_partition_node();
+    if (access(g_part, F_OK) != 0) {
+        strcpy(g_ui.msg, "分区节点 /dev/sda1 没有出现，磁盘可能不支持");
+        return -1;
+    }
+    if (run_mke2fs() != 0) {
+        if (!g_ui.msg[0]) strcpy(g_ui.msg, "格式化失败");
+        return -1;
+    }
+    set_step(1, 2, 100);
+
+    /* ---- 3/4. files ---- */
+    mkdir(MOUNT_DST, 0755);
+    if (mount(g_part, MOUNT_DST, "ext2", 0, "") != 0) {
+        snprintf(g_ui.msg, sizeof g_ui.msg, "挂载失败（%s）", strerror(errno));
+        return -1;
+    }
+    mkdir(MOUNT_DST "/boot", 0755);
+    mkdir(MOUNT_DST "/boot/grub", 0755);
+
+    char s[160], d[160];
+    set_step(2, 1, 0);
+    snprintf(s, sizeof s, "%s/boot/vmlinuz", src_dir);
+    snprintf(d, sizeof d, "%s/boot/vmlinuz", MOUNT_DST);
+    if (copy_file(s, d, 2) != 0) { umount(MOUNT_DST); return -1; }
+    set_step(2, 2, 100);
+
+    set_step(3, 1, 0);
+    snprintf(s, sizeof s, "%s/boot/initramfs.cpio.gz", src_dir);
+    snprintf(d, sizeof d, "%s/boot/initramfs.cpio.gz", MOUNT_DST);
+    if (copy_file(s, d, 3) != 0) { umount(MOUNT_DST); return -1; }
+    set_step(3, 2, 100);
+
+    /* ---- 5. grub.cfg ---- */
+    set_step(4, 1, -1);
+    snprintf(d, sizeof d, "%s/boot/grub/grub.cfg", MOUNT_DST);
+    int fd = open(d, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0) {
+        snprintf(g_ui.msg, sizeof g_ui.msg, "写 grub.cfg 失败（%s）", strerror(errno));
+        umount(MOUNT_DST);
+        return -1;
+    }
+    const char *cfg =
+        "set timeout=2\n"
+        "set default=0\n"
+        "menuentry \"Lweios 1.1\" {\n"
+        "    insmod all_video\n"
+        "    set gfxmode=1024x768x32\n"
+        "    set gfxpayload=1024x768x32\n"
+        "    linux /boot/vmlinuz console=ttyS0,115200\n"
+        "    initrd /boot/initramfs.cpio.gz\n"
+        "}\n";
+    if (write(fd, cfg, strlen(cfg)) != (ssize_t)strlen(cfg)) {
+        close(fd);
+        snprintf(g_ui.msg, sizeof g_ui.msg, "写 grub.cfg 失败（%s）", strerror(errno));
+        umount(MOUNT_DST);
+        return -1;
+    }
+    fsync(fd);
+    close(fd);
+    set_step(4, 2, 100);
+
+    sync();
+    umount(MOUNT_DST);
+    return 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* entry point                                                         */
+/* ------------------------------------------------------------------ */
+int installer_run(int kbd) {
+    memset(&g_ui, 0, sizeof g_ui);
+    g_ui.page = 0;
+
+    if (kbd < 0) {
+        snprintf(g_ui.msg, sizeof g_ui.msg, "找不到键盘设备，无法操作安装器");
+        g_ui.page = 4;
+        repaint();
+        return -1;
+    }
+    if (scan_disks() == 0) {
+        snprintf(g_ui.msg, sizeof g_ui.msg, "没有找到可安装的磁盘");
+        g_ui.page = 4;
+        repaint();
+        int v;
+        while (wait_key(kbd, &v) != KEY_ESC) { }
+        return -1;
+    }
+
+    /* mount the CD once so every later step can read from it */
+    mkdir(MOUNT_SRC, 0755);
+    int cd_ok = 0;
+    if (mount("/dev/sr0", MOUNT_SRC, "iso9660", MS_RDONLY, "") == 0) cd_ok = 1;
+    else if (mount("/dev/sr0", MOUNT_SRC, "iso9660", MS_RDONLY, "block=2048") == 0) cd_ok = 1;
+
+    for (;;) {
+        repaint();
+        int v;
+        int k = wait_key(kbd, &v);
+        int press = (v == 1);
+
+        if (g_ui.page == 0) {
+            if (k == KEY_UP && press) g_ui.sel = (g_ui.sel + g_ndisks - 1) % g_ndisks;
+            else if (k == KEY_DOWN && press) g_ui.sel = (g_ui.sel + 1) % g_ndisks;
+            else if (k == KEY_ENTER && press) g_ui.page = 1;
+            else if (k == KEY_ESC && press) {
+                if (cd_ok) umount(MOUNT_SRC);
+                return -1;
+            }
+        } else if (g_ui.page == 1) {
+            if (k == KEY_ESC && press) g_ui.page = 0;
+            else if (k == KEY_ENTER && press) {
+                if (!cd_ok) {
+                    snprintf(g_ui.msg, sizeof g_ui.msg,
+                             "挂载不了光盘 /dev/sr0，安装文件读不到");
+                    g_ui.page = 4;
+                    continue;
+                }
+                g_ui.page = 2;
+                memset(g_ui.state, 0, sizeof g_ui.state);
+                g_ui.pct = -1;
+                g_ui.msg[0] = 0;
+                repaint();
+                if (install(MOUNT_SRC) == 0) {
+                    g_ui.page = 3;
+                } else {
+                    for (int i = 0; i < 5; i++)
+                        if (g_ui.state[i] == 1) g_ui.state[i] = 3;
+                    g_ui.page = 4;
+                }
+                if (cd_ok) { umount(MOUNT_SRC); cd_ok = 0; }
+            }
+        } else if (g_ui.page == 3) {
+            if (k == KEY_ENTER && press) {
+                sync();
+                reboot(RB_AUTOBOOT);
+                /* if reboot fails, drop back to the shell */
+                return 0;
+            }
+            if (k == KEY_ESC && press) return 0;
+        } else {
+            if (k == KEY_ENTER && press) g_ui.page = 0;
+            else if (k == KEY_ESC && press) return -1;
+        }
+    }
+}

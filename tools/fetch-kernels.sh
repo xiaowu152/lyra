@@ -15,7 +15,7 @@ CACHE=${CACHE:-build/pkg}
 fetch_one() {
     local branch=$1 pkg=$2 ver=$3
     local dir="vendor/$branch"
-    if [ -f "$dir/vmlinuz" ] && [ -f "$dir/e1000.ko" ]; then
+    if [ -f "$dir/vmlinuz" ] && [ -f "$dir/e1000.ko" ] && [ -f "$dir/isofs.ko" ]; then
         echo "$branch: already present"
         return
     fi
@@ -28,10 +28,19 @@ fetch_one() {
     mkdir -p "$CACHE/x-$branch"
     tar --zstd -xf "$CACHE/$pkg" -C "$CACHE/x-$branch" \
         "usr/lib/modules/$ver/vmlinuz" \
-        "usr/lib/modules/$ver/kernel/drivers/net/ethernet/intel/e1000/e1000.ko.zst"
+        "usr/lib/modules/$ver/kernel/drivers/net/ethernet/intel/e1000/e1000.ko.zst" \
+        "usr/lib/modules/$ver/kernel/drivers/ata/ata_piix.ko.zst" \
+        "usr/lib/modules/$ver/kernel/drivers/cdrom/cdrom.ko.zst" \
+        "usr/lib/modules/$ver/kernel/drivers/scsi/sr_mod.ko.zst" \
+        "usr/lib/modules/$ver/kernel/fs/isofs/isofs.ko.zst"
     cp "$CACHE/x-$branch/usr/lib/modules/$ver/vmlinuz" "$dir/vmlinuz"
     zstd -d -q -f "$CACHE/x-$branch/usr/lib/modules/$ver/kernel/drivers/net/ethernet/intel/e1000/e1000.ko.zst" \
         -o "$dir/e1000.ko"
+    # disk + CD-ROM stack, all modules in the Arch kernels
+    zstd -d -q -f "$CACHE/x-$branch/usr/lib/modules/$ver/kernel/drivers/ata/ata_piix.ko.zst" -o "$dir/ata_piix.ko"
+    zstd -d -q -f "$CACHE/x-$branch/usr/lib/modules/$ver/kernel/drivers/cdrom/cdrom.ko.zst" -o "$dir/cdrom.ko"
+    zstd -d -q -f "$CACHE/x-$branch/usr/lib/modules/$ver/kernel/drivers/scsi/sr_mod.ko.zst" -o "$dir/sr_mod.ko"
+    zstd -d -q -f "$CACHE/x-$branch/usr/lib/modules/$ver/kernel/fs/isofs/isofs.ko.zst" -o "$dir/isofs.ko"
     echo "$branch: vmlinuz $(stat -c%s "$dir/vmlinuz") bytes"
 }
 

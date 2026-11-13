@@ -3,6 +3,9 @@
 #include "fb.h"
 #include "font.h"
 #include "icons.h"
+
+/* installer.c - full-screen installer, returns -1 when cancelled */
+int installer_run(int kbd);
 #include "term.h"
 
 #include <stdio.h>
@@ -93,17 +96,20 @@ static void gather_info(void) {
     char buf[8192];
     read_file("/proc/version", buf, sizeof buf);
     char *p = strstr(buf, "Linux version ");
+    char *vend = NULL;
     if (p) {
         p += 14;
         char *e = p;
         while (*e && *e != ' ') e++;
+        vend = e;
         int n = (int)(e - p);
         if (n > 90) n = 90;
         memcpy(S.kver, p, n); S.kver[n] = 0;
     } else {
         strcpy(S.kver, "unknown");
     }
-    p = strstr(buf, "#1 ");
+    /* "#1 " only matches the first build of a tree; a rebuild says "#2" */
+    p = vend ? strchr(vend, '#') : NULL;
     if (p) {
         char *e = strchr(p, '\n');
         int n = e ? (int)(e - p) : (int)strlen(p);
@@ -164,6 +170,29 @@ static void gather_info(void) {
 /* network: load the stock Arch e1000 module and configure the           */
 /* user-mode network QEMU hands us                                       */
 /* ------------------------------------------------------------------ */
+/* The Arch kernels keep ata_piix (the IDE controller our virtual disk hangs
+   off) as a module; without it there is no /dev/sda to install onto.  The
+   minimal kernel has it built in, so a missing file is not an error. */
+static void load_mod(const char *path) {
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return;
+    (void)syscall(SYS_finit_module, fd, "", 0);
+    close(fd);
+}
+
+/* Disk + CD-ROM.  The Arch kernels ship all of this as modules: without
+   ata_piix there is no /dev/sda to install onto, and without sr_mod/isofs
+   the installer cannot read the files off the disc.  Order matters - sr_mod
+   needs cdrom.  The minimal kernel builds them in, so missing files are
+   not an error. */
+static void disk_setup(void) {
+    load_mod("/lib/ata_piix.ko");
+    load_mod("/lib/cdrom.ko");
+    load_mod("/lib/sr_mod.ko");
+    load_mod("/lib/isofs.ko");
+    usleep(250000);
+}
+
 static void net_setup(void) {
     int fd = open("/lib/e1000.ko", O_RDONLY);
     if (fd >= 0) {
@@ -273,7 +302,7 @@ static void draw_splash(void) {
         icon_draw_center(dock_glyph[i], 28, ix + 20, dy + 31, rgb(255, 255, 255), 255);
     }
 
-    const char *hint = "按任意键进入终端 · 输入 uname -a 看看内核";
+    const char *hint = "按 I 安装到硬盘 · 按其他键进入终端";
     int hw = text_width(hint, &g_font_body);
     draw_text((g_fb.w - hw) / 2, g_fb.h - 28, hint, C_DIM, &g_font_body);
     fb_flush();
@@ -367,6 +396,7 @@ int main(void) {
     dbg("fb ok %dx%d pitch=%d bpp=%d\n", g_fb.w, g_fb.h, g_fb.pitch, g_fb.bpp);
     gather_info();
     net_setup();
+    disk_setup();
     dbg("info: %s / %s\n", S.kver, S.disp);
     draw_splash();
     dbg("splash drawn\n");
@@ -392,6 +422,19 @@ int main(void) {
         int any = 0;
         if (pr > 0 && kbd >= 0 && (pfd[0].revents & POLLIN)) {
             if (splash) {
+                /* peek at the actual key: I opens the installer, everything
+                   else drops into the shell */
+                struct input_event ev;
+                int key = -1;
+                while (read(kbd, &ev, sizeof ev) == (ssize_t)sizeof ev) {
+                    if (ev.type == EV_KEY && ev.value == 1) { key = ev.code; break; }
+                }
+                if (key == KEY_I) {
+                    installer_run(kbd);
+                    draw_splash();
+                    fb_flush();
+                    continue;
+                }
                 splash = 0;
                 term_start_shell(&term);
                 /* let the shell print its banner, then clear it away so the

@@ -16,6 +16,7 @@ BRANCH=$(V VARIANT_BRANCH)
 TITLE=$(V VARIANT_TITLE)
 KIMG=$(V KERNEL_IMAGE)
 KMOD=$(V KERNEL_MODULE)
+DMOD=$(V DISK_MODULE)
 FLAVOR=$(V KERNEL_FLAVOR)
 ISO_NAME=$(V ISO_NAME)
 
@@ -32,6 +33,12 @@ cp "build/$VARIANT/init" rootfs/init
 strip --strip-all rootfs/init 2>/dev/null || true
 cp vendor/busybox rootfs/bin/busybox
 if [ -n "$KMOD" ]; then cp "$KMOD" rootfs/lib/e1000.ko; fi
+if [ -n "$DMOD" ]; then
+    cp "$DMOD" rootfs/lib/ata_piix.ko
+    # the installer reads the ISO off /dev/sr0, which needs the CD-ROM stack
+    libdir=$(dirname "$DMOD")
+    for m in cdrom sr_mod isofs; do cp "$libdir/$m.ko" rootfs/lib/; done
+fi
 chmod +x rootfs/init rootfs/bin/busybox
 
 # busybox --install creates absolute symlinks; rewrite them relative so the
@@ -54,6 +61,14 @@ mkdir -p iso/boot/grub
 cp "$KIMG" iso/boot/vmlinuz
 cp build/initramfs.cpio.gz iso/boot/initramfs.cpio.gz
 sed "s|@TITLE@|$TITLE|" boot/grub/grub.cfg > iso/boot/grub/grub.cfg
+
+# GRUB pieces the installer copies onto the target disk.  core.img embeds the
+# modules it needs (ext2, normal, linux, all_video) because the installed
+# system has no /boot/grub/i386-pc directory - only a config file.
+grub-mkimage -O i386-pc -o iso/boot/grub/core.img     -p '(hd0,msdos1)/boot/grub' \
+    biosdisk part_msdos ext2 normal linux search configfile all_video echo test boot
+cp /usr/lib/grub/i386-pc/boot.img iso/boot/grub/boot.img
+echo "core   : $(stat -c%s iso/boot/grub/core.img) bytes"
 
 # Only the modules the menu actually needs: no unicode.pf2 (2.4 MB), no
 # locales, no themes, no EFI image.  Costs nothing and removes 4 MB.

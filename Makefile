@@ -27,7 +27,7 @@ else
 FONT_SRC := src/font_data.c
 endif
 
-SRC     := src/init.c src/term.c src/fb.c src/icons.c src/font.c $(FONT_SRC) src/icons_data.c
+SRC     := src/init.c src/installer.c src/term.c src/fb.c src/icons.c src/font.c $(FONT_SRC) src/icons_data.c
 HDR     := src/types.h src/fb.h src/font.h src/term.h src/icons.h
 
 # Each branch gets its own build directory, so switching VARIANT can never

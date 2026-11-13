@@ -7,9 +7,9 @@
 
 | 分支 | 内核 | ISO | 定位 |
 |---|---|---|---|
-| `latest` | Linux **7.3.4**-arch1-1 · Arch 预编译 | 21.2 MB | 上游最新，新驱动新特性 |
-| `stable` | Linux **6.18.63**-2-lts · Arch 预编译 | 20.3 MB | LTS 长期支持，只收修复 |
-| `minimal` | Linux **6.18.63** · 自建 tinyconfig | **4.7 MB** | 最小可运行，单核无模块 |
+| `latest` | Linux **7.3.4**-arch1-1 · Arch 预编译 | 21.5 MB | 上游最新，新驱动新特性 |
+| `stable` | Linux **6.18.63**-2-lts · Arch 预编译 | 20.6 MB | LTS 长期支持，只收修复 |
+| `minimal` | Linux **6.18.63** · 自建 tinyconfig | **5.2 MB** | 最小可运行，单核无模块 |
 
 三个分支共用同一份 `src/`，差异全部收在 `variants/*.mk` 的几行变量里：
 用哪个内核、e1000 是模块还是内建、编完整字库还是精简字库。
@@ -29,24 +29,27 @@
 | 显示 | `DRM` + `DRM_SIMPLEDRM` + `DRM_FBDEV_EMULATION` + `FRAMEBUFFER_CONSOLE` + `FONT_8x16` |
 | 输入 | `SERIO_I8042` + `KEYBOARD_ATKBD` + `INPUT_EVDEV` |
 | 网络 | `NET` + `INET` + `PACKET` + `E1000`（内建，不是模块） |
-| 文件系统 | `DEVTMPFS` + `DEVTMPFS_MOUNT` + `PROC_FS` + `SYSFS` + `TMPFS` |
+| 文件系统 | `DEVTMPFS` + `PROC_FS` + `SYSFS` + `TMPFS` + `EXT4_FS` + `ISO9660_FS` |
+| 存储 | `BLOCK` + `SCSI` + `BLK_DEV_SD` + `ATA` + `ATA_PIIX` + `BLK_DEV_SR` + `MSDOS_PARTITION` |
 | 启动 | `BLK_DEV_INITRD` + `RD_GZIP` + `BINFMT_ELF` + `BINFMT_SCRIPT` |
 | 进程 | `UNIX98_PTYS` + `FUTEX` + `EPOLL` + `SIGNALFD` + `TIMERFD` + `EVENTFD` |
 | 时间 | `RTC_CLASS` + `RTC_DRV_CMOS` |
 
 关掉的：ACPI、SMP、模块、cgroups、命名空间、审计、SELinux、声音、USB、swap、
-ext4/btrfs/xfs、绝大多数网卡驱动和文件系统。XZ 压缩，`CC_OPTIMIZE_FOR_SIZE`。
+btrfs/xfs、绝大多数网卡驱动和文件系统。XZ 压缩，`CC_OPTIMIZE_FOR_SIZE`。
 
-结果：**1.9 MB**，比发行版内核小 9 倍，`-j32` 两分半编完。
+结果：**2.3 MB**，比发行版内核小 7 倍，`-j32` 两分半编完。安装器要读写硬盘，
+所以这一版比原先多了块设备栈（SCSI/ATA/ext2/iso9660），代价约 0.4 MB。
 
 ## 体积构成
 
 | | latest | stable | minimal |
 |---|---|---|---|
-| 内核 | 17.4 MB | 16.5 MB | 1.9 MB |
-| init（静态，含字库） | 4.3 MB | 4.3 MB | 2.0 MB |
-| initramfs.cpio.gz | 2.9 MB | 2.9 MB | 1.9 MB |
-| **ISO** | **21.2 MB** | **20.3 MB** | **4.7 MB** |
+| 内核 | 17.4 MB | 16.5 MB | 2.3 MB |
+| init（静态，含字库和安装器） | 4.4 MB | 4.4 MB | 2.0 MB |
+| initramfs.cpio.gz | 3.0 MB | 3.0 MB | 1.9 MB |
+| 安装器要写的 GRUB 组件 | 146 KB | 146 KB | 146 KB |
+| **ISO** | **21.5 MB** | **20.6 MB** | **5.2 MB** |
 
 minimal 的 init 只有 2.0 MB，是因为字库用了精简档：去掉 24px 标题字库（1.6 MB），
 正文从 GB2312 全集 7544 字收到一级 4536 字（0.8 MB），标题回落到 16px。
@@ -92,7 +95,42 @@ qemu-system-x86_64 -cdrom lweios-minimal.iso -m 512 -vga std \
   -netdev user,id=n0 -device e1000,netdev=n0
 ```
 
-启动后**按任意键**进入终端。`uname -a` 会告诉你真正的心是谁。
+启动后按 **I** 安装到硬盘，按其他键进入终端。`uname -a` 会告诉你真正的心是谁。
+
+## 安装到硬盘
+
+ISO 里带图形安装器，启动页按 **I** 进入。不依赖 grub-install、不依赖包管理器，
+也不联网——所有东西都在盘上。
+
+| 步骤 | 做什么 |
+|---|---|
+| 1 选择磁盘 | 扫 `/sys/block` 下的 `sd*`/`vd*`，显示容量，↑↓ 选择 |
+| 2 确认 | 列出分区方案（MBR · 单分区 ext2 · 1 MiB 对齐）、引导方式、预计占用 |
+| 3 安装 | 五步，各有状态点和进度条：写引导记录 → 建 ext2 → 拷内核 → 拷 initramfs → 写配置 |
+| 4 完成 | Enter 重启，或 Esc 继续用光盘系统 |
+
+写到盘上的东西：
+
+| 位置 | 内容 |
+|---|---|
+| LBA 0 | GRUB `boot.img`（前 446 字节）+ 自己拼的 MBR 分区表 |
+| LBA 1..284 | `core.img`，内嵌 `biosdisk/part_msdos/ext2/normal/linux/all_video`，prefix 固定 `(hd0,msdos1)/boot/grub` |
+| LBA 2048.. | ext2 分区，装 `/boot/vmlinuz`、`/boot/initramfs.cpio.gz`、`/boot/grub/grub.cfg` |
+
+`core.img` 是构建时 `grub-mkimage` 生成的，模块全内嵌——装好的盘上没有
+`/boot/grub/i386-pc` 目录，只有一个配置文件，所以运行时不能再加载模块。
+`boot.img` 里只需要 `kernel_sector = 1`（默认值），core.img 连续写在 LBA 1 就能启动。
+
+虚拟机里要给它一块盘：
+
+```bash
+qemu-system-x86_64 -cdrom lweios-latest.iso -m 512 -vga std \
+  -drive file=disk.img,format=raw,if=ide
+```
+
+Arch 内核把 `ata_piix`（IDE 控制器）、`cdrom`、`sr_mod`、`isofs` 都做成了模块，
+initramfs 里带了这四个 `.ko`，启动时按顺序 `finit_module`，否则既看不到硬盘也读不了光盘。
+minimal 分支把它们全编进内核，不加载任何模块。
 
 ## 实测
 
@@ -110,9 +148,13 @@ minimal lweios:/# uname -a
 三个分支的网络都实测过：`ping -c 2 10.0.2.2` 收到 2/2 回复，`nslookup example.com`
 解析出 IPv4 与 IPv6 地址。minimal 用的是内建 e1000，不加载任何模块。
 
+三个分支都跑完了完整安装，装好的盘拔掉光盘能自己起来（内核分别是 7.3.4-arch1-1、
+6.18.63-2-lts、6.18.63）。
+
 截图在 `shots/`：三个分支的开机页 `latest.png`、`stable.png`、`minimal.png`，标题区特写
-`logo-closeup.png`，网络实测 `minimal-net.png`，以及开机时的 GRUB 菜单
-`grub-latest.png`、`grub-stable.png`、`grub-minimal.png`。
+`logo-closeup.png`，安装器的四步 `install-pick.png`、`install-confirm.png`、
+`install-progress.png`、`install-done.png`，装好后从硬盘启动的 `install-boot.png`，
+网络实测 `minimal-net.png`，以及 GRUB 菜单 `grub-latest.png` 等三张。
 
 ## 一个踩过的坑
 
@@ -127,7 +169,7 @@ minimal lweios:/# uname -a
 
 ## 已知限制
 
-- initramfs 全在内存里，重启即还原，没有持久化存储
+- 从光盘跑时 initramfs 全在内存里，重启即还原；装到硬盘后才有持久化
 - 网络是固定 IP（QEMU user net），没有跑 DHCP 客户端
 - 只支持 32bpp framebuffer
 - 终端只处理 ASCII 和少量 ANSI 序列，中文不显示
@@ -138,7 +180,7 @@ minimal lweios:/# uname -a
 
 ```
 lweios/
-├── src/                init（PID 1）、终端、fb、字体、图标
+├── src/                init（PID 1）、安装器、终端、fb、字体、图标
 ├── variants/           三个分支的变量：内核、字体档、ISO 名
 ├── boot/grub/          grub.cfg 模板（@TITLE@ 由构建替换）
 ├── vendor/             预编译内核与模块（fetch-kernels.sh 获取）
@@ -146,6 +188,7 @@ lweios/
 │   ├── stable/         vmlinuz + e1000.ko（6.18.63-lts）
 │   └── minimal/        bzImage（自建）
 ├── tools/              build.sh / build-kernel.sh / fetch-kernels.sh / run.sh / shot.sh
+│                       build.sh 还会用 grub-mkimage 生成安装器要写的 core.img
 ├── shots/              实测截图
 └── lweios-*.iso        三个分支的可启动镜像
 ```
