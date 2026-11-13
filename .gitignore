@@ -1,0 +1,9 @@
+# build products
+build/
+rootfs/
+iso/
+*.iso
+*.ppm
+
+# prebuilt kernels: fetch with tools/fetch-kernels.sh
+vendor/
