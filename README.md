@@ -110,7 +110,8 @@ minimal lweios:/# uname -a
 三个分支的网络都实测过：`ping -c 2 10.0.2.2` 收到 2/2 回复，`nslookup example.com`
 解析出 IPv4 与 IPv6 地址。minimal 用的是内建 e1000，不加载任何模块。
 
-截图在 `shots/`：`latest.png`、`stable.png`、`minimal.png`、`minimal-net.png`。
+截图在 `shots/`：`latest.png`、`stable.png`、`minimal.png`、`minimal-net.png`，
+以及开机时的 GRUB 菜单 `grub-latest.png`、`grub-stable.png`、`grub-minimal.png`。
 
 ## 一个踩过的坑
 
