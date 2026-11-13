@@ -9,7 +9,7 @@
 # built in, and whether the full font atlas or the lean one is compiled in.
 # Everything else - init, terminal, framebuffer code - is shared, so the
 # three branches cannot drift apart.
-VARIANT ?= latest
+VARIANT ?= stable
 include variants/$(VARIANT).mk
 
 CC      := gcc
