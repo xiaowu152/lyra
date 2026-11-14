@@ -10,6 +10,7 @@
 #include <fcntl.h>
 #include <errno.h>
 #include <pty.h>
+#include <termios.h>
 #include <sys/ioctl.h>
 #include <linux/input-event-codes.h>
 
@@ -103,6 +104,24 @@ int term_start_shell(Term *t) {
         setenv("PS1", "lweios:\\w# ", 1);
         setenv("PATH", "/bin:/sbin:/usr/bin:/usr/sbin", 1);
         setenv("HOME", "/root", 1);
+#ifdef RECORD_BUILD
+        /* no busybox in this branch: the child is the same binary and just
+           falls into the built-in shell, with the pty as its stdin/stdout.
+           The shell does its own line editing, so the line discipline must
+           not echo on top of it - ECHONL would also add a blank line to
+           every return. */
+        {
+            extern int sh_main(int, char **);
+            struct termios tio;
+            if (tcgetattr(0, &tio) == 0) {
+                tio.c_lflag &= ~(ECHO | ECHONL | ECHOE | ECHOK);
+                tcsetattr(0, TCSANOW, &tio);
+            }
+            char *av[] = { (char *)"sh", NULL };
+            sh_main(1, av);
+            _exit(0);
+        }
+#endif
         execl("/bin/busybox", "busybox", "sh", "-i", NULL);
         int k = open("/dev/kmsg", 1);
         if (k >= 0) { char b[64]; int n = snprintf(b, sizeof b, "lweios: execl failed %d\n", errno); (void)!write(k, b, n); close(k); }

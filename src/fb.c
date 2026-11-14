@@ -25,24 +25,34 @@ void fb_clip_reset(void) { fb_clip_set(0, 0, g_fb.w, g_fb.h); }
 /* Linux framebuffer (simpledrm / efifb / vesafb) instead of a multiboot tag. */
 static int g_fb_fd = -1;
 static struct fb_var_screeninfo g_vi;
+static int hw_rpos = 16, hw_gpos = 8, hw_bpos = 0;
 int fb_init(void *unused) {
     (void)unused;
     int fd = open("/dev/fb0", O_RDWR);
-    if (fd < 0) return -1;
+    if (fd < 0) { fprintf(stderr, "fb: open /dev/fb0: %s\n", strerror(errno)); return -1; }
     struct fb_var_screeninfo vi;
     struct fb_fix_screeninfo fi;
-    if (ioctl(fd, FBIOGET_VSCREENINFO, &vi) < 0) { close(fd); return -1; }
-    if (ioctl(fd, FBIOGET_FSCREENINFO, &fi) < 0) { close(fd); return -1; }
-    if (vi.bits_per_pixel != 32) { close(fd); return -1; }
+    if (ioctl(fd, FBIOGET_VSCREENINFO, &vi) < 0) { fprintf(stderr, "fb: vinfo: %s\n", strerror(errno)); close(fd); return -1; }
+    if (ioctl(fd, FBIOGET_FSCREENINFO, &fi) < 0) { fprintf(stderr, "fb: finfo: %s\n", strerror(errno)); close(fd); return -1; }
+    if (vi.bits_per_pixel != 32 && vi.bits_per_pixel != 24 &&
+        vi.bits_per_pixel != 16) {
+        fprintf(stderr, "fb: %dx%d bpp=%d unsupported\n", vi.xres, vi.yres, vi.bits_per_pixel);
+        close(fd); return -1;
+    }
 
     g_fb.w = vi.xres;
     g_fb.h = vi.yres;
     g_fb.pitch = fi.line_length;
     g_fb.bpp = vi.bits_per_pixel;
     g_vi = vi;
-    g_fb.rpos = vi.red.offset;
-    g_fb.gpos = vi.green.offset;
-    g_fb.bpos = vi.blue.offset;
+    /* the drawing buffer is always 00RRGGBB; the hardware layout is only
+       consulted when blitting, so vesafb's 16/24 bpp modes work too */
+    hw_rpos = vi.red.offset;
+    hw_gpos = vi.green.offset;
+    hw_bpos = vi.blue.offset;
+    g_fb.rpos = 16;
+    g_fb.gpos = 8;
+    g_fb.bpos = 0;
 
     size_t sz = (size_t)fi.line_length * (size_t)vi.yres_virtual;
     void *p = mmap(NULL, sz, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
@@ -57,12 +67,44 @@ int fb_init(void *unused) {
     return 0;
 }
 
+/* vesafb can hand us 32, 24 or 16 bpp depending on which mode the BIOS
+   actually set (QEMU's 0x118 is 24 bpp, not 32).  Copy through a single
+   converter so the rest of the code never cares. */
+static void blit_rows(int y0, int rows) {
+    u8 *dst = (u8 *)g_fb.hw;
+    u32 *src = g_fb.buf;
+    int w = g_fb.w, pitch = g_fb.pitch;
+    if (g_fb.bpp == 32 && hw_rpos == 16 && hw_gpos == 8 && hw_bpos == 0) {
+        for (int r = 0; r < rows; r++)
+            memcpy(dst + (off_t)(y0 + r) * pitch, src + (off_t)(y0 + r) * w, (size_t)w * 4);
+        return;
+    }
+    for (int r = 0; r < rows; r++) {
+        u8 *d = dst + (off_t)(y0 + r) * pitch;
+        u32 *s = src + (off_t)(y0 + r) * w;
+        for (int x = 0; x < w; x++) {
+            u32 c = s[x];
+            int rr = (int)((c >> 16) & 0xFF);
+            int gg = (int)((c >> 8) & 0xFF);
+            int bb = (int)(c & 0xFF);
+            if (g_fb.bpp == 32) {
+                ((u32 *)d)[x] = (u32)rr << hw_rpos | (u32)gg << hw_gpos | (u32)bb << hw_bpos;
+            } else if (g_fb.bpp == 24) {
+                u32 out = (u32)(rr >> (8 - 8)) << hw_rpos | (u32)gg << hw_gpos | (u32)bb << hw_bpos;
+                d[x * 3 + 0] = (u8)out;
+                d[x * 3 + 1] = (u8)(out >> 8);
+                d[x * 3 + 2] = (u8)(out >> 16);
+            } else {
+                u32 out = (u32)(rr >> 3) << hw_rpos | (u32)(gg >> 2) << hw_gpos | (u32)(bb >> 3) << hw_bpos;
+                ((u16 *)d)[x] = (u16)out;
+            }
+        }
+    }
+}
+
 void fb_flush(void) {
     if (!g_fb.ready) return;
-    u8 *dst = (u8 *)g_fb.hw;
-    u8 *src = (u8 *)g_fb.buf;
-    for (int y = 0; y < g_fb.h; y++)
-        memcpy(dst + y * g_fb.pitch, src + y * g_fb.w * 4, g_fb.w * 4);
+    blit_rows(0, g_fb.h);
 
     /* simpledrm hands out a shadow buffer: the stores above only reach it.
        A pan request is what makes the fbdev damage helper blit the shadow
@@ -80,9 +122,8 @@ void fb_flush_rect(int x, int y, int w, int h) {
     if (x + w > g_fb.w) w = g_fb.w - x;
     if (y + h > g_fb.h) h = g_fb.h - y;
     if (w <= 0 || h <= 0) return;
-    for (int r = 0; r < h; r++)
-        memcpy((u8 *)g_fb.hw + (off_t)(y + r) * g_fb.pitch + (off_t)x * 4,
-               g_fb.buf + (y + r) * g_fb.w + x, (size_t)w * 4);
+    (void)w; (void)x;
+    blit_rows(y, h);
     struct fb_var_screeninfo v = g_vi;
     v.xoffset = 0;
     v.yoffset = 0;

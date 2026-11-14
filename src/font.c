@@ -1,6 +1,13 @@
 #include "font.h"
 #include "fb.h"
+/* The generated atlas lives under build/<profile>/; including it by name
+   here (rather than relying on the source tree) is what keeps the macro
+   counts and the arrays from different profiles from ever getting mixed. */
+#ifdef FONT_HEADER
+#include FONT_HEADER
+#else
 #include "font_data.h"
+#endif
 
 extern const unsigned char g_font_small_bits[];
 extern const unsigned short g_font_small_adv[];
@@ -33,7 +40,7 @@ extern const int g_font_brand_count, g_font_brand_w, g_font_brand_h, g_font_bran
 
 const Font g_font_small = FONT_OBJ(small, SMALL);
 const Font g_font_body  = FONT_OBJ(body, BODY);
-#ifndef FONT_LEAN
+#if !defined(FONT_LEAN) && !defined(FONT_RECORD)
 const Font g_font_head  = FONT_OBJ(head, HEAD);
 #endif
 const Font g_font_mono  = FONT_OBJ(mono, MONO);

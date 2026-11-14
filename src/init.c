@@ -22,7 +22,15 @@ int installer_run(int kbd);
 #include <sys/ioctl.h>
 #include <sys/wait.h>
 #include <sys/syscall.h>
+#include <sys/utsname.h>
 #include <linux/input.h>
+#ifdef RECORD_BUILD
+#include <sys/socket.h>
+#include <net/if.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <net/route.h>
+#endif
 
 /* set by the build: -DVARIANT_BRANCH and -DVARIANT_TAGLINE come from
    variants/<branch>.mk, so one binary per branch, one shared source */
@@ -30,7 +38,7 @@ int installer_run(int kbd);
 #define VARIANT_BRANCH "latest"
 #endif
 /* the lean font atlas has no 24px face - headings fall back to 16px */
-#ifdef FONT_LEAN
+#if defined(FONT_LEAN) || defined(FONT_RECORD)
 #define HEAD_FONT (&g_font_body)
 #else
 #define HEAD_FONT (&g_font_head)
@@ -118,7 +126,11 @@ static void gather_info(void) {
     } else {
         strcpy(S.kbuild, "unknown");
     }
-    strcpy(S.arch, "x86_64");
+    {
+        struct utsname u;
+        if (uname(&u) == 0) snprintf(S.arch, sizeof S.arch, "%s", u.machine);
+        else strcpy(S.arch, "unknown");
+    }
 
     read_file("/proc/cpuinfo", buf, sizeof buf);
     S.ncpu = 1;
@@ -154,10 +166,17 @@ static void gather_info(void) {
     double up = atof(buf);
     snprintf(S.uptime, sizeof S.uptime, "%.2f s", up);
 
-    read_file("/sys/class/graphics/fb0/name", buf, sizeof buf);
+    /* /proc/fb is "0 VESA VGA"; sysfs is not enabled in this branch */
+    read_file("/proc/fb", buf, sizeof buf);
     char *nl = strchr(buf, '\n');
     if (nl) *nl = 0;
-    strncpy(S.fbname, buf[0] ? buf : "framebuffer", sizeof S.fbname - 1);
+    char *sp = strchr(buf, ' ');
+    if (sp) {
+        sp++;
+        strncpy(S.fbname, sp, sizeof S.fbname - 1);
+    } else {
+        strncpy(S.fbname, buf[0] ? buf : "framebuffer", sizeof S.fbname - 1);
+    }
     S.fbname[sizeof S.fbname - 1] = 0;
     /* DRM fbdev devices are named "<driver>drmfb"; the suffix is noise */
     char *drm = strstr(S.fbname, "drmfb");
@@ -194,6 +213,68 @@ static void disk_setup(void) {
 }
 
 static void net_setup(void) {
+#ifdef RECORD_BUILD
+    /* no busybox, so no `ip` command to shell out to: configure eth0 with
+       the same ioctls ifconfig uses.  QEMU's user-mode network hands out
+       10.0.2.15/24, gateway 10.0.2.2, DNS 10.0.2.3. */
+    {
+        char nd[2048];
+        read_file("/proc/net/dev", nd, sizeof nd);
+        if (!strstr(nd, "eth0:")) {
+            strcpy(S.net, "没有找到 eth0");
+            return;
+        }
+    }
+    int s = socket(AF_INET, SOCK_DGRAM, 0);
+    if (s < 0) { strcpy(S.net, "socket 失败"); return; }
+    struct ifreq ifr;
+    struct sockaddr_in *sin;
+
+    memset(&ifr, 0, sizeof ifr);
+    strcpy(ifr.ifr_name, "eth0");
+    sin = (struct sockaddr_in *)&ifr.ifr_addr;
+    sin->sin_family = AF_INET;
+    inet_pton(AF_INET, "10.0.2.15", &sin->sin_addr);
+    (void)ioctl(s, SIOCSIFADDR, &ifr);
+
+    memset(&ifr, 0, sizeof ifr);
+    strcpy(ifr.ifr_name, "eth0");
+    sin = (struct sockaddr_in *)&ifr.ifr_netmask;
+    sin->sin_family = AF_INET;
+    inet_pton(AF_INET, "255.255.255.0", &sin->sin_addr);
+    (void)ioctl(s, SIOCSIFNETMASK, &ifr);
+
+    memset(&ifr, 0, sizeof ifr);
+    strcpy(ifr.ifr_name, "eth0");
+    (void)ioctl(s, SIOCGIFFLAGS, &ifr);
+    ifr.ifr_flags |= IFF_UP | IFF_RUNNING;
+    (void)ioctl(s, SIOCSIFFLAGS, &ifr);
+
+    struct rtentry rt;
+    memset(&rt, 0, sizeof rt);
+    sin = (struct sockaddr_in *)&rt.rt_gateway;
+    sin->sin_family = AF_INET;
+    inet_pton(AF_INET, "10.0.2.2", &sin->sin_addr);
+    sin = (struct sockaddr_in *)&rt.rt_dst;
+    sin->sin_family = AF_INET;
+    sin->sin_addr.s_addr = INADDR_ANY;
+    sin = (struct sockaddr_in *)&rt.rt_genmask;
+    sin->sin_family = AF_INET;
+    sin->sin_addr.s_addr = INADDR_ANY;
+    rt.rt_flags = RTF_UP | RTF_GATEWAY;
+    rt.rt_dev = (char *)"eth0";
+    (void)ioctl(s, SIOCADDRT, &rt);
+    close(s);
+
+    mkdir("/etc", 0755);
+    int rfd = open("/etc/resolv.conf", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (rfd >= 0) {
+        (void)!write(rfd, "nameserver 10.0.2.3\n", 20);
+        close(rfd);
+    }
+    snprintf(S.net, sizeof S.net, "eth0 · 10.0.2.15 · 网关 10.0.2.2");
+    return;
+#endif
     int fd = open("/lib/e1000.ko", O_RDONLY);
     if (fd >= 0) {
         int r = (int)syscall(SYS_finit_module, fd, "", 0);
@@ -202,9 +283,13 @@ static void net_setup(void) {
         usleep(250000);
     }
     /* no module file means the driver is built into the kernel */
-    if (access("/sys/class/net/eth0", F_OK) != 0) {
-        strcpy(S.net, "没有找到 eth0");
-        return;
+    {
+        char nd[2048];
+        read_file("/proc/net/dev", nd, sizeof nd);
+        if (!strstr(nd, "eth0:")) {
+            strcpy(S.net, "没有找到 eth0");
+            return;
+        }
     }
     (void)!system("/bin/busybox ip link set eth0 up 2>/dev/null");
     (void)!system("/bin/busybox ip addr add 10.0.2.15/24 dev eth0 2>/dev/null");
@@ -302,7 +387,12 @@ static void draw_splash(void) {
         icon_draw_center(dock_glyph[i], 28, ix + 20, dy + 31, rgb(255, 255, 255), 255);
     }
 
-    const char *hint = "按 I 安装到硬盘 · 按其他键进入终端";
+    const char *hint =
+#ifdef RECORD_BUILD
+        "按任意键进入终端 · 整个系统只有 1.2 MB";
+#else
+        "按 I 安装到硬盘 · 按其他键进入终端";
+#endif
     int hw = text_width(hint, &g_font_body);
     draw_text((g_fb.w - hw) / 2, g_fb.h - 28, hint, C_DIM, &g_font_body);
     fb_flush();
@@ -430,18 +520,18 @@ int main(void) {
                     if (ev.type == EV_KEY && ev.value == 1) { key = ev.code; break; }
                 }
                 if (key == KEY_I) {
+#ifndef RECORD_BUILD
                     installer_run(kbd);
                     draw_splash();
                     fb_flush();
                     continue;
+#endif
                 }
                 splash = 0;
+                /* the shell prints its own banner; leave it there - pushing a
+                   form feed through the pty only got it echoed back as ^L */
                 term_start_shell(&term);
-                /* let the shell print its banner, then clear it away so the
-                   first thing on screen is the Lweios prompt */
                 usleep(220000);
-                if (term.master >= 0) (void)!write(term.master, "\x0c", 1);
-                usleep(50000);
                 term_pump(&term);
                 draw_term_frame(&term);
                 fb_flush();

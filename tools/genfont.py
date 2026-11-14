@@ -39,7 +39,19 @@ SPECS_LEAN = [
     ("g_font_brand", SANS, 0, 46, 44, 58, 46, "ascii"),
 ]
 
+# The record build is the size experiment taken to its conclusion: the body
+# face contains only the characters the program actually prints (211 of them,
+# against 3755 in lean), and the 46px wordmark is cut down to the six letters
+# it is used for.  Font data drops from 1.2 MB to about 70 KB.
+SPECS_RECORD = [
+    ("g_font_small", SANS, 0, 11, 11, 15, 11, "ascii"),
+    ("g_font_body",  CJK_TTC, CJK_INDEX, 16, 17, 21, 16, "used"),
+    ("g_font_mono",  MONO, 0, 13, 8, 17, 13, "ascii"),
+    ("g_font_brand", SANS, 0, 46, 44, 58, 46, "brand"),
+]
+
 SPECS = SPECS_FULL
+USED = set()          # code points found in the sources, filled by main()
 
 PUNCT = ["\u00b7", "\u2014", "\u2018", "\u2019", "\u201c", "\u201d",
          "\u2026", "\u00a9", "\u00ae", "\u00b0", "\u00d7", "\u00e9",
@@ -62,6 +74,10 @@ def charset(kind):
     ascii_chars = [chr(c) for c in range(32, 127)]
     if kind == "ascii":
         return ascii_chars + PUNCT
+    if kind == "brand":
+        return list("Lweios")
+    if kind == "used":
+        return ascii_chars + PUNCT + sorted(USED)
     if kind == "gb_l1":
         return ascii_chars + PUNCT + gb_chars(0xA1, 0xA9) + gb_chars(0xB0, 0xD7)
     return ascii_chars + PUNCT + gb_chars(0xA1, 0xA9) + gb_chars(0xB0, 0xF7)
@@ -181,13 +197,41 @@ def preview(tables):
     print("preview:", PREVIEW)
 
 
+def collect_used(patterns):
+    """Every non-ASCII code point that appears in the given source files.
+
+    The strings in the C sources are UTF-8 literals, so a plain scan finds
+    them; the build also passes variants/*.mk because the tagline lives
+    there as text rather than as an escape sequence.
+    """
+    import glob
+    got = set()
+    for pat in patterns:
+        for path in glob.glob(pat):
+            try:
+                s = open(path, encoding="utf-8").read()
+            except (OSError, UnicodeDecodeError):
+                continue
+            for ch in s:
+                if ord(ch) > 0x7E:
+                    got.add(ch)
+    return got
+
+
 def main():
-    global SPECS, OUT, HDR
+    global SPECS, OUT, HDR, USED
     ap = argparse.ArgumentParser()
-    ap.add_argument("--profile", default="full", choices=["full", "lean"])
+    ap.add_argument("--profile", default="full",
+                    choices=["full", "lean", "record"])
     ap.add_argument("--out", default=None, help="directory for font_data.c/.h")
+    ap.add_argument("--chars-from", action="append", default=[],
+                    help="glob of sources whose characters form the charset")
     args = ap.parse_args()
-    SPECS = SPECS_FULL if args.profile == "full" else SPECS_LEAN
+    SPECS = {"full": SPECS_FULL, "lean": SPECS_LEAN,
+             "record": SPECS_RECORD}[args.profile]
+    if args.chars_from:
+        USED = collect_used(args.chars_from)
+        print(f"charset: {len(USED)} code points from {len(args.chars_from)} glob(s)")
     if args.out:
         os.makedirs(args.out, exist_ok=True)
         OUT = os.path.join(args.out, "font_data.c")

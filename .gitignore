@@ -1,9 +1,14 @@
 # build products
 build/
 rootfs/
+rootfs-record/
+boottree/
+memdisk/
 iso/
 *.iso
+*.img
 *.ppm
+*.o
 
 # prebuilt kernels: fetch with tools/fetch-kernels.sh
 vendor/
