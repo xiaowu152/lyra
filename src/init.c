@@ -389,7 +389,7 @@ static void draw_splash(void) {
 
     const char *hint =
 #ifdef RECORD_BUILD
-        "按任意键进入终端 · 整个系统只有 1.2 MB";
+        "按任意键进入终端 · 整个系统只有 1.4 MB";
 #else
         "按 I 安装到硬盘 · 按其他键进入终端";
 #endif
