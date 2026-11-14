@@ -131,14 +131,14 @@ record 的 init 只剩 213 KB，是同一个道理走到底：字库不给"常�
 
 ## 构建
 
-仓库里三个 git 分支，切过去直接 `make iso` 就是对应版本；record 是第四个变体，
-产物是 `.img` 不是 `.iso`：
+仓库里四个 git 分支，切过去直接 `make iso` 就是对应版本——record 那个分支的默认
+变体就是它自己，产物是 `.img` 不是 `.iso`：
 
 ```bash
 git checkout latest    && make iso            # -> lweios-latest.iso
 git checkout stable    && make iso            # -> lweios-stable.iso
 git checkout minimal   && make iso            # -> lweios-minimal.iso
-make VARIANT=record iso                       # -> lweios-record.img
+git checkout record    && make iso            # -> lweios-record.img
 ```
 
 也可以不切分支，用变量指定：
