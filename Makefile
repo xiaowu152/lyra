@@ -6,6 +6,9 @@
 #   make VARIANT=record  iso     32-bit kernel, hand-written loader, one floppy
 #                                (default on this branch; also BOOT=grub)
 #
+# record is archived: frozen on 2026-11-14, tagged archive/record.  It still
+# builds and still works, it just does not move with the other three any more.
+#
 # A variant only changes a handful of variables (see variants/*.mk): which
 # prebuilt kernel goes into the ISO, whether the e1000 driver is a module or
 # built in, and whether the full font atlas or the lean one is compiled in.

@@ -1,3 +1,6 @@
+# record - ARCHIVED 2026-11-14, see README "归档：record".  Still buildable,
+# still boots, just frozen; the other three branches keep moving.
+#
 # record - the size branch.  Everything in this variant exists to answer one
 # question: how small can a Linux that still boots to a graphical screen,
 # runs a shell and talks to the network actually get?  The answer is small

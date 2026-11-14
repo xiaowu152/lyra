@@ -29,8 +29,12 @@ printf 'nameserver 10.0.2.3\n' > rootfs-record/etc/resolv.conf
 printf 'Lweios 0.9 (record) - one floppy, one kernel, no busybox\n' \
     > rootfs-record/etc/issue
 
-(cd rootfs-record && find . -print | ../vendor/busybox cpio -o -H newc 2>/dev/null \
-    | gzip -9 > ../build/record-initramfs.cpio.gz)
+# Fixed mtime + gzip -n so the archive is byte-for-byte reproducible: this
+# branch is frozen, and a frozen image that changes size between builds is
+# not much of a record.
+(cd rootfs-record && find . -exec touch -h -d '@1794585600' {} + \
+    && find . -print | cpio -o -H newc --reproducible --quiet 2>/dev/null \
+    | gzip -9 -n > ../build/record-initramfs.cpio.gz)
 echo "initrd : $(stat -c%s build/record-initramfs.cpio.gz) bytes"
 
 case "$BOOT" in
