@@ -103,7 +103,7 @@ int term_start_shell(Term *t) {
         setenv("PS1", "lweios:\\w# ", 1);
         setenv("PATH", "/bin:/sbin:/usr/bin:/usr/sbin", 1);
         setenv("HOME", "/root", 1);
-        execl("/bin/busybox", "busybox", "sh", "-i", NULL);
+        execl("/bin/busybox", "busybox", "sh", "-l", "-i", NULL);
         int k = open("/dev/kmsg", 1);
         if (k >= 0) { char b[64]; int n = snprintf(b, sizeof b, "lweios: execl failed %d\n", errno); (void)!write(k, b, n); close(k); }
         _exit(127);

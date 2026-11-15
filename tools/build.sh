@@ -32,6 +32,7 @@ mkdir -p rootfs/{bin,dev,proc,sys,tmp,root,etc,lib}
 cp "build/$VARIANT/init" rootfs/init
 strip --strip-all rootfs/init 2>/dev/null || true
 cp vendor/busybox rootfs/bin/busybox
+[ -f "build/$VARIANT/https" ] && cp "build/$VARIANT/https" rootfs/bin/https
 if [ -n "$KMOD" ]; then cp "$KMOD" rootfs/lib/e1000.ko; fi
 if [ -n "$DMOD" ]; then
     cp "$DMOD" rootfs/lib/ata_piix.ko
@@ -47,6 +48,30 @@ chmod +x rootfs/init rootfs/bin/busybox
 for l in rootfs/bin/*; do
     [ -L "$l" ] && ln -sfn busybox "$l"
 done
+
+# busybox's own TLS dies with alert 20 against current servers, so https://
+# goes to our mbedTLS client and everything else stays inside busybox.
+rm -f rootfs/bin/wget
+cat > rootfs/bin/wget <<'EOS'
+#!/bin/sh
+for a in "$@"; do
+    case "$a" in https://*) exec /bin/https "$@";; esac
+done
+exec /bin/busybox wget "$@"
+EOS
+chmod +x rootfs/bin/wget
+
+# a login shell picks this up, and a function beats busybox's built-in wget
+if [ -x build/$VARIANT/https ]; then
+    cat > rootfs/etc/profile <<'EOS'
+wget() {
+    case "$*" in
+        *https://*) /bin/https "$@";;
+        *) /bin/busybox wget "$@";;
+    esac
+}
+EOS
+fi
 
 cat > rootfs/etc/issue <<EOF
 Lweios 1.1 ($BRANCH)  ·  $FLAVOR  ·  输入 uname -a 看看内核

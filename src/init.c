@@ -390,7 +390,7 @@ int main(void) {
     if (fb_init(NULL) < 0) {
         dbg("fb_init failed, falling back to console shell\n");
         /* no framebuffer: fall back to a plain console shell */
-        execl("/bin/busybox", "busybox", "sh", "-i", NULL);
+        execl("/bin/busybox", "busybox", "sh", "-l", "-i", NULL);
         _exit(1);
     }
     dbg("fb ok %dx%d pitch=%d bpp=%d\n", g_fb.w, g_fb.h, g_fb.pitch, g_fb.bpp);

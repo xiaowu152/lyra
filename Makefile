@@ -40,7 +40,13 @@ $(BUILD)/init: $(SRC) $(HDR) variants/$(VARIANT).mk
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -o $@ $(SRC) -lutil
 
-iso: $(BUILD)/init
+# busybox's own TLS cannot complete a handshake with current servers, so
+# https:// is handled by this mbedTLS client instead (see src/https.c).
+$(BUILD)/https: src/https.c
+	@mkdir -p $(BUILD)
+	$(CC) -Os -static -o $@ src/https.c -lmbedtls -lmbedx509 -lmbedcrypto
+
+iso: $(BUILD)/init $(BUILD)/https
 	@VARIANT=$(VARIANT) bash tools/build.sh
 
 run: iso
