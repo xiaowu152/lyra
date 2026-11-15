@@ -6,6 +6,8 @@
 
 /* installer.c - full-screen installer, returns -1 when cancelled */
 int installer_run(int kbd);
+/* store.c - component catalogue, returns 0 when the user leaves */
+int store_run(int kbd);
 #include "term.h"
 
 #include <stdio.h>
@@ -302,7 +304,7 @@ static void draw_splash(void) {
         icon_draw_center(dock_glyph[i], 28, ix + 20, dy + 31, rgb(255, 255, 255), 255);
     }
 
-    const char *hint = "按 I 安装到硬盘 · 按其他键进入终端";
+    const char *hint = "按 I 安装到硬盘 · 按 P 组件目录 · 按其他键进入终端";
     int hw = text_width(hint, &g_font_body);
     draw_text((g_fb.w - hw) / 2, g_fb.h - 28, hint, C_DIM, &g_font_body);
     fb_flush();
@@ -397,6 +399,15 @@ int main(void) {
     gather_info();
     net_setup();
     disk_setup();
+    /* keep the disc mounted: the component repository lives on it, so a live
+       session can install packages with no network at all */
+    mkdir("/media", 0755);
+    if (mount("/dev/sr0", "/media", "iso9660", MS_RDONLY, "") != 0)
+        (void)mount("/dev/sr0", "/media", "iso9660", MS_RDONLY, "block=2048");
+    /* seed the catalogue from the disc so the page opens without waiting on
+       a network timeout; lwepkg will refresh it from the network on demand */
+    (void)!system("mkdir -p /var/lib/lwepkg && cp /media/repo/index "
+                  "/var/lib/lwepkg/index 2>/dev/null");
     dbg("info: %s / %s\n", S.kver, S.disp);
     draw_splash();
     dbg("splash drawn\n");
@@ -431,6 +442,12 @@ int main(void) {
                 }
                 if (key == KEY_I) {
                     installer_run(kbd);
+                    draw_splash();
+                    fb_flush();
+                    continue;
+                }
+                if (key == KEY_P) {
+                    store_run(kbd);
                     draw_splash();
                     fb_flush();
                     continue;

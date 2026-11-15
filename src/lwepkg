@@ -1,0 +1,162 @@
+#!/bin/sh
+# lwepkg - Lweios component installer.
+#
+#   lwepkg update            refresh the catalogue
+#   lwepkg list              everything the repository offers
+#   lwepkg info NAME         one component in detail
+#   lwepkg install NAME      download, verify, unpack
+#   lwepkg remove NAME       delete exactly the files it brought
+#   lwepkg installed         what is on this machine right now
+#
+# A component is a plain tar.gz rooted at "/" - no dependency solver, no
+# database.  Everything in the repository is self-contained by construction,
+# which is the only way a 6 MB system can stay honest about "optional".
+#
+# Sources are tried in this order: the network, then the copy that travelled
+# with the install media (/media/repo) or was written to disk (/repo).  A
+# pocket install has nothing but the system itself, so it is the network case
+# that matters there.
+
+CONF=/etc/lwepkg.conf
+[ -r "$CONF" ] && . "$CONF"
+URL=${LWEPKG_URL:-http://10.0.2.2:8000}
+IDX=${LWEPKG_INDEX:-/var/lib/lwepkg/index}
+DB=/var/lib/lwepkg
+LOCAL="/repo /media/repo"
+
+mkdir -p "$DB/installed"
+
+say() { echo "$*"; }
+err() { echo "错误：$*"; exit 1; }
+
+# https:// goes through our own client, everything else through busybox
+fetch() {   # fetch URL DEST
+    case "$1" in
+        https://*) /bin/https -O "$2" "$1" >/dev/null 2>&1 ;;
+        *)         wget -T 8 -q -O "$2" "$1" 2>/dev/null ;;
+    esac
+}
+
+local_file() {   # local_file <relative path> -> prints path or nothing
+    for d in $LOCAL; do
+        [ -f "$d/$1" ] && { echo "$d/$1"; return 0; }
+    done
+    return 1
+}
+
+update() {
+    mkdir -p "$(dirname "$IDX")"
+    tmp="$IDX.new"
+    if fetch "$URL/index" "$tmp" && [ -s "$tmp" ]; then
+        mv "$tmp" "$IDX"; say "仓库已更新（网络）"; return 0
+    fi
+    rm -f "$tmp"
+    if p=$(local_file index); then
+        cp "$p" "$IDX"; say "仓库已更新（本地）"; return 0
+    fi
+    err "连不上组件仓库，也没有找到本地副本"
+}
+
+need_index() {
+    [ -s "$IDX" ] || update >/dev/null 2>&1 || true
+    [ -s "$IDX" ] || err "组件目录不可用"
+}
+
+human() {
+    if [ "$1" -ge 1048576 ] 2>/dev/null; then
+        echo "$(( $1 / 1048576 )) MB"
+    elif [ "$1" -ge 1024 ] 2>/dev/null; then
+        echo "$(( $1 / 1024 )) KB"
+    else
+        echo "$1 B"
+    fi
+}
+
+cmd_list() {
+    need_index
+    printf '%-10s %-9s %8s  %s\n' NAME VERSION SIZE DESC
+    while IFS='|' read -r n v b s c d; do
+        [ -n "$n" ] || continue
+        if [ -f "$DB/installed/$n" ]; then mark="[installed]"; else mark=""; fi
+        printf '%-10s %-9s %8s  %s %s\n' "$n" "$v" "$(human "$b")" "$d" "$mark"
+    done < "$IDX"
+}
+
+cmd_info() {
+    need_index
+    line=$(awk -F'|' -v n="$1" '$1==n{print;exit}' "$IDX")
+    [ -n "$line" ] || err "仓库里没有 $1"
+    echo "$line" | awk -F'|' '{
+        printf "名称  %s\n版本  %s\n大小  %s 字节\n分类  %s\n说明  %s\n", $1,$2,$3,$5,$6 }'
+    if [ -f "$DB/installed/$1" ]; then echo "状态  已安装"; else echo "状态  未安装"; fi
+}
+
+cmd_install() {
+    need_index
+    name=$1
+    [ -n "$name" ] || err "要装哪个组件？"
+    line=$(awk -F'|' -v n="$name" '$1==n{print;exit}' "$IDX")
+    [ -n "$line" ] || err "仓库里没有 $name"
+    ver=$(echo "$line" | cut -d'|' -f2)
+    bytes=$(echo "$line" | cut -d'|' -f3)
+    sha=$(echo "$line" | cut -d'|' -f4)
+
+    if [ -f "$DB/installed/$name" ]; then
+        say "$name 已经装好了"; return 0
+    fi
+
+    t=/tmp/lwepkg-$name.tgz
+    rel="pkgs/$name-$ver.tar.gz"
+    say "获取 $name $ver（$(human "$bytes")）"
+    if p=$(local_file "$rel"); then
+        say "本地副本"
+        cp "$p" "$t"
+    elif fetch "$URL/$rel" "$t" && [ -s "$t" ]; then
+        say "已从仓库下载"
+    else
+        rm -f "$t"
+        err "下载失败，也没有本地副本"
+    fi
+
+    say "校验"
+    echo "$sha  $t" | sha256sum -c - >/dev/null 2>&1 || { rm -f "$t"; err "校验不通过，文件可能损坏"; }
+
+    say "解包"
+    tar tzf "$t" > "$DB/installed/$name.files" 2>/dev/null || { rm -f "$t"; err "压缩包损坏"; }
+    tar xzf "$t" -C / || { rm -f "$t"; err "解包失败"; }
+    date > "$DB/installed/$name"
+    rm -f "$t"
+    say "已安装 $name"
+}
+
+cmd_remove() {
+    name=$1
+    [ -f "$DB/installed/$name.files" ] || err "$name 没有安装"
+    while IFS= read -r p; do
+        case "$p" in ""|.|./) continue;; esac
+        rm -f "/${p#./}"
+    done < "$DB/installed/$name.files"
+    rm -f "$DB/installed/$name.files" "$DB/installed/$name"
+    say "已移除 $name"
+}
+
+cmd_installed() {
+    n=0
+    for f in "$DB"/installed/*; do
+        [ -f "$f" ] || continue
+        case "$f" in *.files) continue;; esac
+        basename "$f"; n=$((n+1))
+    done
+    [ "$n" -eq 0 ] && say "（没有安装任何组件）"
+    return 0
+}
+
+case "$1" in
+    update)    update ;;
+    list|"")   cmd_list ;;
+    info)      shift; cmd_info "$1" ;;
+    install)   shift; cmd_install "$1" ;;
+    remove)    shift; cmd_remove "$1" ;;
+    installed) cmd_installed ;;
+    *)         echo "用法：lwepkg [update|list|info|install|remove|installed] [组件名]"; exit 1 ;;
+esac

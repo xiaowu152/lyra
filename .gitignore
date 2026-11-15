@@ -12,3 +12,4 @@ iso/
 
 # prebuilt kernels: fetch with tools/fetch-kernels.sh
 vendor/
+repo/

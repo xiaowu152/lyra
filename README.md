@@ -9,10 +9,76 @@
 |---|---|---|---|
 | `latest` | Linux **7.3.4**-arch1-1 · Arch 预编译 | 21.5 MB | 上游最新，新驱动新特性 |
 | `stable` | Linux **6.18.63**-2-lts · Arch 预编译 | 20.6 MB | LTS 长期支持，只收修复 |
-| `minimal` | Linux **6.18.63** · 自建 tinyconfig | **6.0 MB** | 最小可运行，图形 + HTTPS，单核无模块 |
+| `minimal` | Linux **6.18.63** · 自建 tinyconfig | **7.7 MB** | 自研桌面 + 组件目录 + 三种安装方式 |
 
 三个分支共用同一份 `src/`，差异全部收在 `variants/*.mk` 的几行变量里：
 用哪个内核、e1000 是模块还是内建、编完整字库还是精简字库。
+
+## 现在的优先级：体验
+
+从 2026-11-15 起，Lweios 不再追体积纪录。`record` 分支留在归档里，主线只做一件事：
+**让它好用**。镜像小、开机快是设计收敛的结果，不是 KPI——为了一个好用的系统，
+该装的东西就装，该花的内存就花。
+
+`minimal` 因此从"最小可运行"变成"自带桌面的系统本体"：启动页、终端、安装器、
+HTTPS 客户端，加上下面这套组件机制。7.7 MB 的 ISO 里系统本体只占 6 MB，
+剩下 1.7 MB 是可选组件的仓库。
+
+## 组件：本体之外的一切
+
+系统分两层：
+
+| 层 | 内容 | 装不装 |
+|---|---|---|
+| 本体 | 内核、init、busybox、自研桌面、HTTPS 客户端、lwepkg | 一定有 |
+| 组件 | 编辑器、语言、数据库、编译器、SSH…… | 想要的才装 |
+
+组件是普通的 `tar.gz`，解包到 `/` 就能用——没有依赖求解器，没有数据库，每个包
+都能独立运行。仓库是一行一个组件的索引：
+
+```
+nano|8.2|282115|f63c5e37...|editors|nano text editor with syntax highlighting
+```
+
+启动页按 **P** 打开组件目录：↑↓ 选，Enter 装，R 卸，U 刷新；终端里也可以用
+`lwepkg list / install / remove`。目录页和命令行共用同一份索引、同一个下载器。
+
+来源按顺序找三处：网卡起来之后的仓库（`/etc/lwepkg.conf` 的 `LWEPKG_URL`）、
+光盘上的 `/media/repo`、装到硬盘时带过去的 `/repo`。所以一张盘不联网也能装；
+袖珍安装只有目录、没有包，必须联网。
+
+目前移植过来的：
+
+| 组件 | 版本 | 大小 | 说明 |
+|---|---|---|---|
+| nano | 8.2 | 275 KB | 语法高亮、快捷键提示 |
+| Lua | 5.4.7 | 174 KB | 解释器 |
+| SQLite | 3.46.1 | 600 KB | 命令行 shell |
+| TCC | 0.9.27 | 100 KB | 能在机器上直接编 C |
+| dropbear | 2024.86 | 477 KB | SSH 服务端 + 客户端 |
+
+全部 musl 静态链接，单文件，不依赖系统里有任何共享库。
+
+## 三种安装方式
+
+安装器第二步选，选完才进确认页：
+
+| 方式 | 面向 | 装什么 | 预计占用 |
+|---|---|---|---|
+| 典型安装 | 台式机 | 本体 + 全部五个组件 | 约 10 MB |
+| 便携安装 | 笔记本 | 本体 + nano / Lua / dropbear | 约 8 MB |
+| 袖珍安装 | 什么都不装 | 只有本体，目录页仍在 | 约 6 MB |
+
+组件不是"装进某个目录"了事：安装器把选中的包解成一个**第二个 initramfs**，
+和系统本体一起写进 `/boot/components.cpio.gz`，GRUB 用两个文件启动：
+
+```
+initrd /boot/initramfs.cpio.gz /boot/components.cpio.gz
+```
+
+内核会把两个 cpio 依次解到根上，于是装好的系统一开机就带着选中的组件——不需要
+udev、不需要 overlay、也不占额外的分区。袖珍安装同样写这个文件，里面只有
+`repo/index`：页面在，东西不在，正好是"什么都不装"。
 
 ## 三个分支分别怎么来的
 
@@ -49,8 +115,9 @@ btrfs/xfs、绝大多数网卡驱动和文件系统。XZ 压缩，`CC_OPTIMIZE_F
 | init（静态，含字库和安装器） | 4.4 MB | 4.4 MB | 2.0 MB |
 | HTTPS 客户端（mbedTLS，静态） | – | – | 1.6 MB |
 | initramfs.cpio.gz | 3.0 MB | 3.0 MB | 2.7 MB |
+| 组件仓库（5 个包 + 索引） | – | – | 1.7 MB |
 | 安装器要写的 GRUB 组件 | 146 KB | 146 KB | 146 KB |
-| **ISO** | **21.5 MB** | **20.6 MB** | **6.0 MB** |
+| **ISO** | **21.5 MB** | **20.6 MB** | **7.7 MB** |
 
 minimal 的 init 只有 2.0 MB，是因为字库用了精简档：去掉 24px 标题字库（1.6 MB），
 正文从 GB2312 全集 7544 字收到一级 4536 字（0.8 MB），标题回落到 16px。
@@ -58,6 +125,8 @@ minimal 的 init 只有 2.0 MB，是因为字库用了精简档：去掉 24px �
 路径跟现在的服务器握不上手（对端直接回 `alert 20: bad_record_mac`），所以 `https://`
 交给 `src/https.c`——自己写 DNS、mbedTLS 做握手，1.6 MB，比静态 OpenSSL 的 6.2 MB 小。
 另外 GRUB 只装菜单真正用到的模块——不带 `unicode.pf2`（2.4 MB）、不带 EFI 镜像。
+最后加的 1.7 MB 是组件仓库：它本来可以只在网上，但带上之后一张盘就能离线装全部组件，
+这笔买卖在"体验优先"的前提下很划算。
 
 ## 构建
 
@@ -80,8 +149,14 @@ make VARIANT=minimal iso
 ```bash
 tools/fetch-kernels.sh                 # 下载 latest / stable 的 Arch 内核包
 KSRC=/path/to/linux-6.18.63 tools/build-kernel.sh   # 编 minimal 内核
+tools/build-components.sh              # 编 5 个组件，生成 repo/
 sudo apt install libmbedtls-dev        # minimal 的 HTTPS 客户端
 ```
+
+`build-components.sh` 是唯一会去网上下源码的脚本（nano / Lua / SQLite / TCC /
+dropbear / ncurses / zlib），一次编完落到 `build/components-out/`，再打包成
+`repo/pkgs/*.tar.gz` 和 `repo/index`。`repo/` 不进 git，`make iso` 时如果它不存在
+就只是没有组件，系统本体照常启动。
 
 `fetch-kernels.sh` 从清华镜像拉 `linux-7.3.4.arch1-1` 和 `linux-lts-6.18.63-2`
 两个包，只取 `vmlinuz` 和 `e1000.ko.zst`。
@@ -110,9 +185,10 @@ ISO 里带图形安装器，启动页按 **I** 进入。不依赖 grub-install�
 | 步骤 | 做什么 |
 |---|---|
 | 1 选择磁盘 | 扫 `/sys/block` 下的 `sd*`/`vd*`，显示容量，↑↓ 选择 |
-| 2 确认 | 列出分区方案（MBR · 单分区 ext2 · 1 MiB 对齐）、引导方式、预计占用 |
-| 3 安装 | 五步，各有状态点和进度条：写引导记录 → 建 ext2 → 拷内核 → 拷 initramfs → 写配置 |
-| 4 完成 | Enter 重启，或 Esc 继续用光盘系统 |
+| 2 安装方式 | 典型 / 便携 / 袖珍，↑↓ 切换，页面写明各自装什么 |
+| 3 确认 | 列出安装方式、分区方案（MBR · 单分区 ext2 · 1 MiB 对齐）、引导方式、预计占用 |
+| 4 安装 | 六步，各有状态点和进度条：写引导记录 → 建 ext2 → 拷内核 → 拷 initramfs → 装组件 → 写配置 |
+| 5 完成 | Enter 重启，或 Esc 继续用光盘系统 |
 
 写到盘上的东西：
 
@@ -120,7 +196,7 @@ ISO 里带图形安装器，启动页按 **I** 进入。不依赖 grub-install�
 |---|---|
 | LBA 0 | GRUB `boot.img`（前 446 字节）+ 自己拼的 MBR 分区表 |
 | LBA 1..284 | `core.img`，内嵌 `biosdisk/part_msdos/ext2/normal/linux/all_video`，prefix 固定 `(hd0,msdos1)/boot/grub` |
-| LBA 2048.. | ext2 分区，装 `/boot/vmlinuz`、`/boot/initramfs.cpio.gz`、`/boot/grub/grub.cfg` |
+| LBA 2048.. | ext2 分区，装 `/boot/vmlinuz`、`/boot/initramfs.cpio.gz`、`/boot/components.cpio.gz`、`/boot/grub/grub.cfg` |
 
 `core.img` 是构建时 `grub-mkimage` 生成的，模块全内嵌——装好的盘上没有
 `/boot/grub/i386-pc` 目录，只有一个配置文件，所以运行时不能再加载模块。
@@ -169,6 +245,22 @@ minimal lweios:/# head -c 15 /tmp/a
 三个分支都跑完了完整安装，装好的盘拔掉光盘能自己起来（内核分别是 7.3.4-arch1-1、
 6.18.63-2-lts、6.18.63）。
 
+组件系统是三种安装方式各跑了一遍的：
+
+```
+典型   便携安装之外再加 sqlite 和 tcc，装完 lwepkg list 五个都标 [installed]
+便携   lwepkg list -> nano [installed] lua [installed] dropbear [installed]
+                    sqlite / tcc 未安装，nano --version 在硬盘系统上可用
+袖珍   第一次打开目录五项全是"未安装"；选中 nano 回车，从 10.0.2.2:8000
+       下载 275 KB、校验、解包，退出目录后 `nano --version` 直接能用
+```
+
+袖珍那次是唯一走网络的：它的第二个 initramfs 里只有 `repo/index`，没有包。
+便携/典型则把包也带上了，断网也能装。
+
+组件目录 `store.png`、装好之后的 `store-installed.png`、安装方式页 `install-mode.png`、
+便携安装后的硬盘系统 `install-portable-boot.png`。
+
 截图在 `shots/`：三个分支的开机页 `latest.png`、`stable.png`、`minimal.png`，标题区特写
 `logo-closeup.png`，安装器的四步 `install-pick.png`、`install-confirm.png`、
 `install-progress.png`、`install-done.png`，装好后从硬盘启动的 `install-boot.png`，
@@ -193,6 +285,9 @@ minimal lweios:/# head -c 15 /tmp/a
 - 只支持 32bpp framebuffer
 - 终端只处理 ASCII 和少量 ANSI 序列，中文不显示
 - `minimal` 是单核、无 ACPI、无模块：换硬件要重编内核
+- 组件列表写死在 `src/store.c`（只有中文说明和排序），仓库里多出来的组件不会
+  自动出现在目录页；要让新组件上榜得改那一行，重编 init
+- 组件按 x86_64 + musl 静态编译，换架构要重编；目前没有签名，只有 sha256
 - `minimal` 的 HTTPS 不校验证书：没有 CA store，和 busybox 的取舍一样；也没有浏览器，
   `wget` 能拿到 https 页面，但"用浏览器上网"要求另一套东西
 - `latest` / `stable` 的 e1000 模块只认 Intel 82540EM（QEMU `-device e1000`）
@@ -201,14 +296,18 @@ minimal lweios:/# head -c 15 /tmp/a
 
 ```
 lweios/
-├── src/                init（PID 1）、安装器、终端、fb、字体、图标
+├── src/                init（PID 1）、安装器、组件目录、终端、fb、字体、图标
+│   ├── store.c         组件目录页（P 键）
+│   └── lwepkg          命令行组件安装器（装进 /bin）
 ├── variants/           三个分支的变量：内核、字体档、ISO 名
 ├── boot/grub/          grub.cfg 模板（@TITLE@ 由构建替换）
 ├── vendor/             预编译内核与模块（fetch-kernels.sh 获取）
 │   ├── latest/         vmlinuz + e1000.ko（7.3.4）
 │   ├── stable/         vmlinuz + e1000.ko（6.18.63-lts）
 │   └── minimal/        bzImage（自建）
-├── tools/              build.sh / build-kernel.sh / fetch-kernels.sh / run.sh / shot.sh
+├── repo/               组件仓库：index + pkgs/*.tar.gz（build-components.sh 生成）
+├── tools/              build.sh / build-kernel.sh / build-components.sh
+│                       fetch-kernels.sh / run.sh / shot.sh
 │                       build.sh 还会用 grub-mkimage 生成安装器要写的 core.img
 ├── shots/              实测截图
 └── lweios-*.iso        三个分支的可启动镜像

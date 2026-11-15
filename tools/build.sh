@@ -33,6 +33,15 @@ cp "build/$VARIANT/init" rootfs/init
 strip --strip-all rootfs/init 2>/dev/null || true
 cp vendor/busybox rootfs/bin/busybox
 [ -f "build/$VARIANT/https" ] && cp "build/$VARIANT/https" rootfs/bin/https
+# the component client and the place it looks for a repository
+cp src/lwepkg rootfs/bin/lwepkg
+chmod +x rootfs/bin/lwepkg
+cat > rootfs/etc/lwepkg.conf <<EOS
+# where the optional components live.  The live disc and a typical install
+# both carry a copy, so this URL only matters on a pocket install or when
+# the repository has moved.
+LWEPKG_URL=http://10.0.2.2:8000
+EOS
 if [ -n "$KMOD" ]; then cp "$KMOD" rootfs/lib/e1000.ko; fi
 if [ -n "$DMOD" ]; then
     cp "$DMOD" rootfs/lib/ata_piix.ko
@@ -83,6 +92,12 @@ printf 'nameserver 10.0.2.3\n' > rootfs/etc/resolv.conf
     > ../build/initramfs.cpio.gz)
 
 mkdir -p iso/boot/grub
+# the repository rides along on the disc: a live session can then install
+# components with no network at all
+if [ -d repo ]; then
+    cp -r repo iso/repo
+    echo "repo   : $(du -sh repo | cut -f1) ($(wc -l < repo/index) components)"
+fi
 cp "$KIMG" iso/boot/vmlinuz
 cp build/initramfs.cpio.gz iso/boot/initramfs.cpio.gz
 sed "s|@TITLE@|$TITLE|" boot/grub/grub.cfg > iso/boot/grub/grub.cfg

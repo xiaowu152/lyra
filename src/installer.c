@@ -62,10 +62,11 @@ typedef struct {
 } Disk;
 
 typedef struct {
-    int page;                   /* 0 pick, 1 confirm, 2 install, 3 done, 4 fail */
+    int page;                   /* 0 pick, 1 mode, 2 confirm, 3 install, 4 done, 5 fail */
     int sel;
+    int mode;                   /* 0 typical, 1 portable, 2 pocket */
     int step;                   /* index of the running step */
-    int state[5];               /* 0 pending, 1 running, 2 done, 3 failed */
+    int state[6];               /* 0 pending, 1 running, 2 done, 3 failed */
     int pct;                    /* -1 = busy, no number */
     char msg[200];
 } UI;
@@ -77,8 +78,20 @@ static unsigned long long g_start_sectors;
 static char g_dev[32];          /* "/dev/sda" */
 static char g_part[40];         /* "/dev/sda1" */
 
-static const char *STEP_NAME[5] = {
-    "写入引导记录", "创建 ext2 文件系统", "复制内核", "复制 initramfs", "写入启动配置"
+static const char *STEP_NAME[6] = {
+    "写入引导记录", "创建 ext2 文件系统", "复制内核", "复制 initramfs",
+    "安装可选组件", "写入启动配置"
+};
+
+static const char *MODE_NAME[3] = { "典型安装", "便携安装", "袖珍安装" };
+static const char *MODE_SUB[3]  = { "台式机", "笔记本", "什么都不装" };
+static const char *MODE_DESC[3] = {
+    "编辑器、Lua、SQLite、编译器、SSH 一次到位，装完就能干活",
+    "编辑器、Lua、SSH 三件套，省掉编译器和数据库的体积",
+    "只装系统本体，开机后在组件目录里按需添加",
+};
+static const char *MODE_LIST[3] = {
+    "nano lua sqlite tcc dropbear", "nano lua dropbear", ""
 };
 
 /* ------------------------------------------------------------------ */
@@ -140,10 +153,10 @@ static void page_bg(int step) {
     draw_text(72, 140, "把一个能自己启动的 Lweios 写进硬盘，之后不再需要这张光盘",
               C_DIM, &g_font_body);
 
-    /* three-step indicator */
-    static const char *labels[3] = { "选择磁盘", "确认", "安装" };
+    /* four-step indicator */
+    static const char *labels[4] = { "选择磁盘", "安装方式", "确认", "安装" };
     int x = 72;
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 4; i++) {
         int on = (i <= step);
         fill_circle(x + 5, 190, 5, on ? C_ACCENT : C_LINE);
         draw_text(x + 18, 182, labels[i], on ? C_TEXT : C_DIM, &g_font_body);
@@ -220,18 +233,23 @@ static void draw_confirm(void) {
 
     char dev[64];
     snprintf(dev, sizeof dev, "/dev/%.20s", g_disks[g_ui.sel].name);
-    static const char *k[5] = { "磁盘", "容量", "分区方案", "引导方式", "预计占用" };
-    const char *v[5];
-    char vb[2][48];
+    static const char *k[6] = { "磁盘", "容量", "安装方式", "分区方案", "引导方式", "预计占用" };
+    const char *v[6];
+    char vb[3][64];
+    static const char *est[3] = {
+        "约 10 MB（本体 + 全部组件）", "约 8 MB（本体 + 轻量组件）",
+        "约 6 MB（只有本体）"
+    };
     v[0] = dev;
     v[1] = sz;
-    v[2] = "MBR · 单分区 ext2 · 1 MiB 对齐";
-    v[3] = "GRUB 2（BIOS）";
-    snprintf(vb[0], sizeof vb[0], "约 21 MB（内核 + initramfs）");
-    v[4] = vb[0];
-    for (int i = 0; i < 5; i++) {
-        draw_text(cx + 28, ty + 10 + i * 40, k[i], C_DIM, &g_font_body);
-        draw_text(cx + 150, ty + 10 + i * 40, v[i], C_TEXT, &g_font_body);
+    snprintf(vb[0], sizeof vb[0], "%s · %s", MODE_NAME[g_ui.mode], MODE_SUB[g_ui.mode]);
+    v[2] = vb[0];
+    v[3] = "MBR · 单分区 ext2 · 1 MiB 对齐";
+    v[4] = "GRUB 2（BIOS）";
+    v[5] = est[g_ui.mode];
+    for (int i = 0; i < 6; i++) {
+        draw_text(cx + 28, ty + 6 + i * 34, k[i], C_DIM, &g_font_body);
+        draw_text(cx + 150, ty + 6 + i * 34, v[i], C_TEXT, &g_font_body);
     }
 
     hint("Enter 开始安装    Esc 重新选择");
@@ -252,14 +270,40 @@ static void draw_check(int cx, int cy, u32 c) {
     draw_seg(cx - 3, cy + 10, cx + 13, cy - 9, 4, c);
 }
 
+static void draw_mode(void) {
+    page_bg(1);
+    int cx = 72, cy = 248, cw = g_fb.w - 144;
+    draw_text(cx, cy - 28, "三种方式装的是同一个系统，区别只在于带不带可选组件",
+              C_DIM, &g_font_body);
+
+    for (int i = 0; i < 3; i++) {
+        int y = cy + 44 + i * 104;
+        int on = (i == g_ui.mode);
+        fill_round(cx, y, cw, 90, 14, on ? C_PANEL2 : C_PANEL);
+        stroke_round(cx, y, cw, 90, 14, on ? C_ACCENT : C_LINE, 255);
+        if (on) fill_round(cx, y + 15, 3, 60, 2, C_ACCENT);
+
+        fill_circle(cx + 42, y + 34, 9, on ? C_ACCENT : C_LINE);
+        if (on) fill_circle(cx + 42, y + 34, 3, rgb(10, 16, 30));
+
+        draw_text(cx + 68, y + 16, MODE_NAME[i], on ? C_TEXT : rgb(206, 216, 234),
+                  &g_font_body);
+        draw_text(cx + 68 + text_width(MODE_NAME[i], &g_font_body) + 14, y + 21,
+                  MODE_SUB[i], C_DIM, &g_font_small);
+        draw_text(cx + 68, y + 46, MODE_DESC[i], C_DIM, &g_font_body);
+        if (on) draw_text(cx + cw - 78, y + 21, "已选", C_ACCENT, &g_font_small);
+    }
+    hint("↑ ↓ 选择    Enter 继续    Esc 返回");
+}
+
 static void draw_install_page(void) {
     page_bg(2);
     int cx = 72, cy = 228, cw = g_fb.w - 144, ch = 400;
     card(cx, cy, cw, ch);
     draw_text(cx + 28, cy + 18, "正在安装", C_TEXT, HEADF);
 
-    for (int i = 0; i < 5; i++) {
-        int iy = cy + 76 + i * 50;
+    for (int i = 0; i < 6; i++) {
+        int iy = cy + 72 + i * 44;
         int st = g_ui.state[i];
         if (st == 2) {
             fill_circle(cx + 46, iy + 14, 10, rgb(24, 54, 46));
@@ -281,16 +325,16 @@ static void draw_install_page(void) {
             snprintf(pb, sizeof pb, "%d%%", g_ui.pct);
             draw_text(cx + cw - 92, iy, pb, C_ACCENT, &g_font_body);
         }
-        if (i < 4) fill_rect(cx + 76, iy + 30, cw - 148, 1, rgb(28, 35, 55));
+        if (i < 5) fill_rect(cx + 76, iy + 26, cw - 148, 1, rgb(28, 35, 55));
     }
 
     /* progress bar: each step owns a fifth of the track */
     int bx = cx + 76, by = cy + 344, bw = cw - 176;
     fill_round(bx, by, bw, 8, 4, rgb(28, 35, 55));
     int pct = 0;
-    for (int i = 0; i < 5; i++) {
-        if (g_ui.state[i] == 2) pct += 20;
-        else if (g_ui.state[i] == 1 && g_ui.pct > 0) pct += g_ui.pct * 20 / 100;
+    for (int i = 0; i < 6; i++) {
+        if (g_ui.state[i] == 2) pct += 100 / 6;
+        else if (g_ui.state[i] == 1 && g_ui.pct > 0) pct += g_ui.pct / 6;
     }
     int filled = bw * pct / 100;
     if (filled > bw) filled = bw;
@@ -362,9 +406,10 @@ static int wait_key(int fd, int *val) {
 static void repaint(void) {
     switch (g_ui.page) {
     case 0: draw_pick(); break;
-    case 1: draw_confirm(); break;
-    case 2: draw_install_page(); break;
-    case 3: draw_done(); break;
+    case 1: draw_mode(); break;
+    case 2: draw_confirm(); break;
+    case 3: draw_install_page(); break;
+    case 4: draw_done(); break;
     default: draw_fail(); break;
     }
     fb_flush();
@@ -493,6 +538,37 @@ static int copy_file(const char *src, const char *dst, int step) {
     return err ? -1 : 0;
 }
 
+/* Build the second initramfs: the selected components, plus the catalogue
+   itself so the installed system can still show the list.  Pocket installs
+   carry the catalogue only - nothing is installed, but the page is there. */
+static int g_have_comp;
+
+static int build_components(void) {
+    g_have_comp = 0;
+    /* a source build may not have repo/ at all: the system still installs,
+       it just has nothing optional to offer */
+    if (access("/media/repo/index", F_OK) != 0) return 0;
+    char cmd[1024];
+    int n = snprintf(cmd, sizeof cmd,
+        "{ rm -rf /tmp/croot && mkdir -p /tmp/croot/repo && "
+        "cp /media/repo/index /tmp/croot/repo/index || exit 1; ");
+    if (g_ui.mode != 2 && MODE_LIST[g_ui.mode][0]) {
+        n += snprintf(cmd + n, sizeof cmd - n,
+            "mkdir -p /tmp/croot/var/lib/lwepkg/installed; "
+            "for c in %s; do tar xzf /media/repo/pkgs/$c-*.tar.gz -C /tmp/croot || exit 1; "
+            "tar tzf /media/repo/pkgs/$c-*.tar.gz > /tmp/croot/var/lib/lwepkg/installed/$c.files; "
+            ": > /tmp/croot/var/lib/lwepkg/installed/$c; done; "
+            "mkdir -p /tmp/croot/repo/pkgs && cp /media/repo/pkgs/*.tar.gz /tmp/croot/repo/pkgs/; ",
+            MODE_LIST[g_ui.mode]);
+    }
+    n += snprintf(cmd + n, sizeof cmd - n,
+        "(cd /tmp/croot && find . | cpio -o -H newc | gzip -9) "
+        "> " MOUNT_DST "/boot/components.cpio.gz; } 2>/tmp/comp.log");
+    if (system(cmd) != 0) return -1;
+    g_have_comp = 1;
+    return 0;
+}
+
 static int install(const char *src_dir) {
     snprintf(g_dev, sizeof g_dev, "/dev/%s", g_disks[g_ui.sel].name);
     snprintf(g_part, sizeof g_part, "%s1", g_dev);
@@ -548,8 +624,21 @@ static int install(const char *src_dir) {
     if (copy_file(s, d, 3) != 0) { umount(MOUNT_DST); return -1; }
     set_step(3, 2, 100);
 
-    /* ---- 5. grub.cfg ---- */
+    /* ---- 5. optional components ---- */
     set_step(4, 1, -1);
+    if (build_components() != 0) {
+        char log[700];
+        if (read_file("/tmp/comp.log", log, sizeof log) > 0 && log[0])
+            snprintf(g_ui.msg, sizeof g_ui.msg, "组件打包失败：%s", log);
+        else
+            snprintf(g_ui.msg, sizeof g_ui.msg, "组件打包失败（没有输出）");
+        umount(MOUNT_DST);
+        return -1;
+    }
+    set_step(4, 2, 100);
+
+    /* ---- 6. grub.cfg ---- */
+    set_step(5, 1, -1);
     snprintf(d, sizeof d, "%s/boot/grub/grub.cfg", MOUNT_DST);
     int fd = open(d, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0) {
@@ -557,7 +646,8 @@ static int install(const char *src_dir) {
         umount(MOUNT_DST);
         return -1;
     }
-    const char *cfg =
+    char cfg[640];
+    snprintf(cfg, sizeof cfg,
         "set timeout=2\n"
         "set default=0\n"
         "menuentry \"Lweios 1.1\" {\n"
@@ -565,8 +655,9 @@ static int install(const char *src_dir) {
         "    set gfxmode=1024x768x32\n"
         "    set gfxpayload=1024x768x32\n"
         "    linux /boot/vmlinuz console=ttyS0,115200\n"
-        "    initrd /boot/initramfs.cpio.gz\n"
-        "}\n";
+        "    initrd /boot/initramfs.cpio.gz%s\n"
+        "}\n",
+        g_have_comp ? " /boot/components.cpio.gz" : "");
     if (write(fd, cfg, strlen(cfg)) != (ssize_t)strlen(cfg)) {
         close(fd);
         snprintf(g_ui.msg, sizeof g_ui.msg, "写 grub.cfg 失败（%s）", strerror(errno));
@@ -575,7 +666,7 @@ static int install(const char *src_dir) {
     }
     fsync(fd);
     close(fd);
-    set_step(4, 2, 100);
+    set_step(5, 2, 100);
 
     sync();
     umount(MOUNT_DST);
@@ -591,23 +682,25 @@ int installer_run(int kbd) {
 
     if (kbd < 0) {
         snprintf(g_ui.msg, sizeof g_ui.msg, "找不到键盘设备，无法操作安装器");
-        g_ui.page = 4;
+        g_ui.page = 5;
         repaint();
         return -1;
     }
     if (scan_disks() == 0) {
         snprintf(g_ui.msg, sizeof g_ui.msg, "没有找到可安装的磁盘");
-        g_ui.page = 4;
+        g_ui.page = 5;
         repaint();
         int v;
         while (wait_key(kbd, &v) != KEY_ESC) { }
         return -1;
     }
 
-    /* mount the CD once so every later step can read from it */
+    /* the CD is usually already mounted by init, because the component
+       catalogue lives on it; only mount again if it is not */
     mkdir(MOUNT_SRC, 0755);
     int cd_ok = 0;
-    if (mount("/dev/sr0", MOUNT_SRC, "iso9660", MS_RDONLY, "") == 0) cd_ok = 1;
+    if (access(MOUNT_SRC "/boot/vmlinuz", F_OK) == 0) cd_ok = 1;
+    else if (mount("/dev/sr0", MOUNT_SRC, "iso9660", MS_RDONLY, "") == 0) cd_ok = 1;
     else if (mount("/dev/sr0", MOUNT_SRC, "iso9660", MS_RDONLY, "block=2048") == 0) cd_ok = 1;
 
     for (;;) {
@@ -625,29 +718,34 @@ int installer_run(int kbd) {
                 return -1;
             }
         } else if (g_ui.page == 1) {
-            if (k == KEY_ESC && press) g_ui.page = 0;
+            if (k == KEY_UP && press) g_ui.mode = (g_ui.mode + 2) % 3;
+            else if (k == KEY_DOWN && press) g_ui.mode = (g_ui.mode + 1) % 3;
+            else if (k == KEY_ESC && press) g_ui.page = 0;
+            else if (k == KEY_ENTER && press) g_ui.page = 2;
+        } else if (g_ui.page == 2) {
+            if (k == KEY_ESC && press) g_ui.page = 1;
             else if (k == KEY_ENTER && press) {
                 if (!cd_ok) {
                     snprintf(g_ui.msg, sizeof g_ui.msg,
                              "挂载不了光盘 /dev/sr0，安装文件读不到");
-                    g_ui.page = 4;
+                    g_ui.page = 5;
                     continue;
                 }
-                g_ui.page = 2;
+                g_ui.page = 3;
                 memset(g_ui.state, 0, sizeof g_ui.state);
                 g_ui.pct = -1;
                 g_ui.msg[0] = 0;
                 repaint();
                 if (install(MOUNT_SRC) == 0) {
-                    g_ui.page = 3;
-                } else {
-                    for (int i = 0; i < 5; i++)
-                        if (g_ui.state[i] == 1) g_ui.state[i] = 3;
                     g_ui.page = 4;
+                } else {
+                    for (int i = 0; i < 6; i++)
+                        if (g_ui.state[i] == 1) g_ui.state[i] = 3;
+                    g_ui.page = 5;
                 }
                 if (cd_ok) { umount(MOUNT_SRC); cd_ok = 0; }
             }
-        } else if (g_ui.page == 3) {
+        } else if (g_ui.page == 4) {
             if (k == KEY_ENTER && press) {
                 sync();
                 reboot(RB_AUTOBOOT);
