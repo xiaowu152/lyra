@@ -172,7 +172,8 @@ minimal lweios:/# head -c 15 /tmp/a
 截图在 `shots/`：三个分支的开机页 `latest.png`、`stable.png`、`minimal.png`，标题区特写
 `logo-closeup.png`，安装器的四步 `install-pick.png`、`install-confirm.png`、
 `install-progress.png`、`install-done.png`，装好后从硬盘启动的 `install-boot.png`，
-网络实测 `minimal-net.png`，以及 GRUB 菜单 `grub-latest.png` 等三张。
+网络实测 `minimal-net.png`，HTTPS 实测 `minimal-https.png`，以及 GRUB 菜单
+`grub-latest.png` 等三张。
 
 ## 一个踩过的坑
 
