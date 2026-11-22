@@ -35,7 +35,7 @@ HTTPS 客户端，加上下面这套组件机制。7.7 MB 的 ISO 里系统本�
 | logo | 1.1 s 起 | 先出 logo，再去找磁盘、配网卡 |
 | 停顿 | 0.42 s | 进度线扫过，不假装知道进度 |
 | 缩小、左滑 | 0.56 s | 整页缩成一张小卡，滑出左边，露出登录页 |
-| 登录页 | 2.1 s（内核计时） | 头像、密码框、回车 |
+| 登录页 | 2.5 s（内核计时） | 头像、密码框、回车 |
 
 `blit_scaled()` 对每个目标像素取源像素块的均值，所以 1024 宽的一页缩到 120
 宽仍然像一页纸，而不是马赛克。动画 30 fps，最后 40% 才开始淡出——先变小，
@@ -247,7 +247,7 @@ stable  lweios:/# uname -a
         Linux lweios 6.18.63-2-lts #1 SMP PREEMPT_DYNAMIC Wed, 11 Nov 2026 19:03:11 +0000 x86_64 GNU/Linux
 
 minimal lweios:/# uname -a
-        Linux lweios 6.18.63 #1 Fri Nov 13 19:42:45 CST 2026 x86_64 GNU/Linux
+        Linux lweios 6.18.63 #1 Sun Nov 22 13:56:28 CST 2026 x86_64 GNU/Linux
 ```
 
 三个分支的网络都实测过：`ping -c 2 10.0.2.2` 收到 2/2 回复，`nslookup example.com`
@@ -258,7 +258,7 @@ minimal lweios:/# uname -a
 ```
 init 拿到 framebuffer   1.13 s
 logo 上屏               1.16 s
-登录页可以输入           2.10 s
+登录页可以输入           2.5 s
 ```
 
 这里的时间都是内核计时；加上固件和 GRUB，QEMU 里从加电到能敲键盘约 4 秒。
