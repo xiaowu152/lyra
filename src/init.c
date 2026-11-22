@@ -3,6 +3,7 @@
 #include "fb.h"
 #include "font.h"
 #include "icons.h"
+#include "boot.h"
 
 /* installer.c - full-screen installer, returns -1 when cancelled */
 int installer_run(int kbd);
@@ -25,6 +26,8 @@ int store_run(int kbd);
 #include <sys/wait.h>
 #include <sys/syscall.h>
 #include <linux/input.h>
+#include <linux/kd.h>
+#include <linux/vt.h>
 
 /* set by the build: -DVARIANT_BRANCH and -DVARIANT_TAGLINE come from
    variants/<branch>.mk, so one binary per branch, one shared source */
@@ -59,17 +62,30 @@ typedef struct {
 
 static SysInfo S;
 
+/* Two sinks: /dev/kmsg for dmesg, /dev/ttyS0 for whoever is watching the
+   serial line.  The second one matters because the boot is quiet (loglevel=3),
+   so printk would swallow everything we say. */
 static void dbg(const char *fmt, ...) {
-    int fd = open("/dev/kmsg", O_WRONLY);
-    if (fd < 0) return;
-    char buf[256];
-    int n = snprintf(buf, sizeof buf, "lweios: ");
+    static int ser = -2;
+    char buf[288];
+    double up = 0;
+    int fd = open("/proc/uptime", O_RDONLY);
+    if (fd >= 0) {
+        char t[48];
+        int r = (int)read(fd, t, sizeof t - 1);
+        close(fd);
+        if (r > 0) { t[r] = 0; up = atof(t); }
+    }
+    int n = snprintf(buf, sizeof buf, "lweios[%6.2f]: ", up);
     va_list ap; va_start(ap, fmt);
     n += vsnprintf(buf + n, sizeof buf - n, fmt, ap);
     va_end(ap);
     if (n > (int)sizeof buf - 1) n = sizeof buf - 1;
-    (void)!write(fd, buf, n);
-    close(fd);
+
+    fd = open("/dev/kmsg", O_WRONLY);
+    if (fd >= 0) { (void)!write(fd, buf, n); close(fd); }
+    if (ser == -2) ser = open("/dev/ttyS0", O_WRONLY | O_NOCTTY);
+    if (ser >= 0) (void)!write(ser, buf, n);
 }
 
 static void read_file(const char *path, char *buf, int cap) {
@@ -396,6 +412,17 @@ int main(void) {
         _exit(1);
     }
     dbg("fb ok %dx%d pitch=%d bpp=%d\n", g_fb.w, g_fb.h, g_fb.pitch, g_fb.bpp);
+    /* Take the console out of text mode.  Without this, fbcon keeps painting
+       whatever printk emits - one stray glyph in a corner is enough to make
+       the whole screen look broken. */
+    {
+        int tty = open("/dev/tty0", O_RDWR);
+        if (tty >= 0 && ioctl(tty, KDSETMODE, KD_GRAPHICS) < 0)
+            dbg("KDSETMODE failed: %d\n", errno);
+    }
+    /* the logo goes up before the probes: a black screen while the kernel
+       looks for a disk reads as a hang, and this one takes ~600 ms */
+    boot_logo(VARIANT_BRANCH);
     gather_info();
     net_setup();
     disk_setup();
@@ -409,11 +436,21 @@ int main(void) {
     (void)!system("mkdir -p /var/lib/lwepkg && cp /media/repo/index "
                   "/var/lib/lwepkg/index 2>/dev/null");
     dbg("info: %s / %s\n", S.kver, S.disp);
-    draw_splash();
-    dbg("splash drawn\n");
 
     int kbd = find_keyboard();
     dbg("keyboard fd=%d\n", kbd);
+
+    /* logo, the shrink to the left, the login page; returns on Enter */
+    BootInfo bi = { VARIANT_BRANCH, kver_short(), VARIANT_TAGLINE };
+    dbg("logo is up, handing over to the login page\n");
+    boot_intro(kbd, &bi);
+    dbg("login done\n");
+
+    draw_splash();
+    dbg("splash drawn\n");
+    boot_reveal();
+    dbg("desktop revealed\n");
+
     int shift = 0, ctrl = 0;
     int splash = 1;
     u64 blink = 0;
@@ -452,13 +489,21 @@ int main(void) {
                     fb_flush();
                     continue;
                 }
+                /* a bare key release is not a decision - the Enter that
+                   left the login page often arrives as one */
+                if (key < 0) continue;
                 splash = 0;
                 term_start_shell(&term);
                 /* let the shell print its banner, then clear it away so the
                    first thing on screen is the Lweios prompt */
                 usleep(220000);
+                /* ^L clears the banner; the empty line after it makes the
+                   shell draw a fresh prompt, otherwise the screen stays
+                   blank until the first keystroke */
                 if (term.master >= 0) (void)!write(term.master, "\x0c", 1);
                 usleep(50000);
+                if (term.master >= 0) (void)!write(term.master, "\r", 1);
+                usleep(90000);
                 term_pump(&term);
                 draw_term_frame(&term);
                 fb_flush();

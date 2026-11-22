@@ -1,0 +1,424 @@
+/* boot.c - the first second of a Lweios session.
+ *
+ * Three things happen here, in this order:
+ *
+ *   1. a logo on a dark screen, drawn before the hardware probes so the
+ *      machine never looks dead while it is still looking for a disk;
+ *   2. the hand-off: the boot page shrinks toward the left edge and slips
+ *      out of view, uncovering the login page that was underneath it all
+ *      along;
+ *   3. the login page - avatar, password field, Enter.
+ *
+ * The shrink is a box-filtered blit of one snapshot, so the animation costs
+ * a single buffer copy per frame and no redrawing of the page it moves.
+ */
+#define _GNU_SOURCE
+#include "boot.h"
+#include "fb.h"
+#include "font.h"
+#include "keymap.h"
+
+#include <poll.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+#include <linux/input.h>
+
+#define C_BG      rgb(8, 10, 18)
+#define C_BG2     rgb(17, 22, 38)
+#define C_TEXT    rgb(232, 238, 250)
+#define C_DIM     rgb(122, 138, 172)
+#define C_LINE    rgb(42, 52, 78)
+#define C_ACCENT  rgb(88, 156, 240)
+#define C_FIELD   rgb(18, 24, 40)
+#define C_WHITE   rgb(255, 255, 255)
+
+/* ------------------------------------------------------------------ */
+/* helpers                                                             */
+/* ------------------------------------------------------------------ */
+static u64 now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (u64)ts.tv_sec * 1000u + (u64)ts.tv_nsec / 1000000u;
+}
+
+static u32 mixc(u32 a, u32 b, float t) {
+    int ar = (a >> g_fb.rpos) & 255, ag = (a >> g_fb.gpos) & 255, ab = (a >> g_fb.bpos) & 255;
+    int br = (b >> g_fb.rpos) & 255, bg = (b >> g_fb.gpos) & 255, bb = (b >> g_fb.bpos) & 255;
+    return rgb(ar + (int)((br - ar) * t), ag + (int)((bg - ag) * t),
+               ab + (int)((bb - ab) * t));
+}
+
+static void text_c(int y, const char *s, u32 c, const Font *f) {
+    draw_text((g_fb.w - text_width(s, f)) / 2, y, s, c, f);
+}
+
+static float ease_in_out(float t) {
+    if (t < 0.5f) return 4.0f * t * t * t;
+    float f = -2.0f * t + 2.0f;
+    return 1.0f - f * f * f / 2.0f;
+}
+
+/* ------------------------------------------------------------------ */
+/* the mark: a rounded tile with an L cut out of it                    */
+/* ------------------------------------------------------------------ */
+static void draw_mark(int cx, int cy, int size, int alpha, u32 tint) {
+    if (size < 12 || alpha <= 0) return;
+    int x = cx - size / 2, y = cy - size / 2;
+    int r = size * 26 / 100;
+    fill_round_alpha(x, y, size, size, r, tint, alpha);
+    /* the top half catches a little more light, like a real tile */
+    fill_round_alpha(x + 1, y + 1, size - 2, size / 2, r - 2, C_WHITE, alpha * 12 / 255);
+
+    int bw = size * 14 / 100;
+    int bh = size * 47 / 100;
+    int bx = cx - size * 18 / 100;
+    int by = cy - size * 23 / 100;
+    int hw = size * 34 / 100;
+    fill_round_alpha(bx, by, bw, bh, bw / 2, C_WHITE, alpha);
+    fill_round_alpha(bx, by + bh - bw, hw, bw, bw / 2, C_WHITE, alpha);
+}
+
+static void glow(int cx, int cy, int r, u32 c, int strength);
+
+/* ------------------------------------------------------------------ */
+/* 1. the boot page                                                    */
+/* ------------------------------------------------------------------ */
+static void draw_boot(u64 ms, const char *branch) {
+    int W = g_fb.w, H = g_fb.h;
+    vgrad(0, 0, W, H, C_BG, C_BG2);
+    int mcy = H / 2 - 64;
+    glow(W / 2, mcy, 190, C_ACCENT, 22);
+    draw_mark(W / 2, mcy, 96, 255, C_ACCENT);
+
+    text_c(mcy + 72, "Lweios", C_TEXT, &g_font_brand);
+    text_c(mcy + 142, branch, C_DIM, &g_font_body);
+
+    /* an indeterminate line: we do not know how long the disk probe will
+       take, so pretending to measure it would be a lie */
+    int pw = 200, px = (W - pw) / 2, py = mcy + 186;
+    fill_round(px, py, pw, 3, 2, rgb(34, 42, 64));
+    float t = (float)(ms % 1200) / 1200.0f;
+    float e = t < 0.5f ? 2 * t * t : 1 - 2 * (1 - t) * (1 - t);
+    int sw = 58;
+    fill_round(px + (int)((pw - sw) * e), py, sw, 3, 2, C_ACCENT);
+}
+
+void boot_logo(const char *branch) {
+    if (!g_fb.ready) return;
+    draw_boot(now_ms(), branch);
+    fb_flush();
+}
+
+/* ------------------------------------------------------------------ */
+/* 2. the hand-off                                                     */
+/* ------------------------------------------------------------------ */
+/* Box-filtered blit: every destination pixel averages the source block it
+   covers, which is what makes a 1024-wide page still look like a page at
+   120 pixels wide.  Corners are clipped against a rounded mask. */
+static void blit_scaled(const u32 *src, int sw, int sh, int dx, int dy,
+                        int dw, int dh, int alpha, int rad) {
+    if (dw <= 0 || dh <= 0 || alpha <= 0) return;
+    if (dw == sw && dh == sh && rad == 0) {
+        /* 1:1 - no sampling, no divisions per pixel; this is the path the
+           fade from black takes, and it runs four times as fast */
+        int n = sw * sh;
+        const u32 *s2 = src;
+        for (int i = 0; i < n; i++) {
+            u32 c = s2[i], d = g_fb.buf[i];
+            int sr = (c >> g_fb.rpos) & 255, sg = (c >> g_fb.gpos) & 255, sb = (c >> g_fb.bpos) & 255;
+            int dr = (d >> g_fb.rpos) & 255, dg = (d >> g_fb.gpos) & 255, db = (d >> g_fb.bpos) & 255;
+            g_fb.buf[i] = rgb((sr * alpha + dr * (255 - alpha)) / 255,
+                              (sg * alpha + dg * (255 - alpha)) / 255,
+                              (sb * alpha + db * (255 - alpha)) / 255);
+        }
+        return;
+    }
+    for (int j = 0; j < dh; j++) {
+        int py = dy + j;
+        if ((unsigned)py >= (unsigned)g_fb.h) continue;
+        int sy0 = j * sh / dh, sy1 = (j + 1) * sh / dh;
+        if (sy1 <= sy0) sy1 = sy0 + 1;
+        if (sy1 > sh) sy1 = sh;
+        for (int i = 0; i < dw; i++) {
+            int pxx = dx + i;
+            if ((unsigned)pxx >= (unsigned)g_fb.w) continue;
+
+            int cov = 255;
+            if (rad > 0) {
+                int qx = 0, qy = 0;
+                if (i < rad && j < rad) { qx = rad - i; qy = rad - j; }
+                else if (i >= dw - rad && j < rad) { qx = i - (dw - rad) + 1; qy = rad - j; }
+                else if (i < rad && j >= dh - rad) { qx = rad - i; qy = j - (dh - rad) + 1; }
+                else if (i >= dw - rad && j >= dh - rad) {
+                    qx = i - (dw - rad) + 1; qy = j - (dh - rad) + 1;
+                }
+                if (qx || qy) {
+                    if (qx * qx + qy * qy > rad * rad) continue;
+                    if ((qx + 1) * (qx + 1) + (qy + 1) * (qy + 1) > rad * rad) cov = 110;
+                }
+            }
+
+            int sx0 = i * sw / dw, sx1 = (i + 1) * sw / dw;
+            if (sx1 <= sx0) sx1 = sx0 + 1;
+            if (sx1 > sw) sx1 = sw;
+            int rs = 0, gs = 0, bs = 0;
+            for (int y = sy0; y < sy1; y++) {
+                const u32 *row = src + (size_t)y * sw;
+                for (int x = sx0; x < sx1; x++) {
+                    u32 c = row[x];
+                    rs += (c >> g_fb.rpos) & 255;
+                    gs += (c >> g_fb.gpos) & 255;
+                    bs += (c >> g_fb.bpos) & 255;
+                }
+            }
+            int n = (sx1 - sx0) * (sy1 - sy0);
+            int a = alpha * cov / 255;
+            u32 d = g_fb.buf[py * g_fb.w + pxx];
+            int dr = (d >> g_fb.rpos) & 255, dg = (d >> g_fb.gpos) & 255, db = (d >> g_fb.bpos) & 255;
+            int sr = rs / n, sg = gs / n, sb = bs / n;
+            g_fb.buf[py * g_fb.w + pxx] =
+                rgb((sr * a + dr * (255 - a)) / 255,
+                    (sg * a + dg * (255 - a)) / 255,
+                    (sb * a + db * (255 - a)) / 255);
+        }
+    }
+}
+
+/* the boot page leaves to the left, and it leaves quickly: half a second of
+   scale and fade, no bounce, nothing to wait for */
+static void shrink_left(const u32 *snap, const u32 *bg) {
+    int W = g_fb.w, H = g_fb.h;
+    size_t sz = (size_t)W * H * 4;
+    u64 t0 = now_ms();
+    for (int frame = 0;; frame++) {
+        u64 now = now_ms();
+        float t = (float)(now - t0) / 560.0f;
+        if (t > 1) t = 1;
+        float e = ease_in_out(t);
+        float s = 1.0f - 0.88f * e;
+        int dw = (int)(W * s), dh = (int)(H * s);
+        if (dw < 2) dw = 2;
+        if (dh < 2) dh = 2;
+        float cx = (float)W * 0.5f + (-0.20f * W - W * 0.5f) * e;
+        int dx = (int)cx - dw / 2;
+        int dy = (int)((float)H * 0.5f) - dh / 2;
+        int alpha = t < 0.62f ? 255 : (int)(255 * (1.0f - (t - 0.62f) / 0.38f));
+        /* no corner cut on the first frame: the page is still full-screen
+           there and a rounded corner would just flash the page underneath */
+        int rad = (int)(26 * s * e);
+        if (rad < 3) rad = 3;
+
+        memcpy(g_fb.buf, bg, sz);
+        blit_scaled(snap, W, H, dx, dy, dw, dh, alpha, rad);
+        fb_flush();
+        if (t >= 1) break;
+
+        u64 next = t0 + (u64)(frame + 1) * 33;
+        u64 cur = now_ms();
+        if (next > cur) usleep((useconds_t)(next - cur) * 1000);
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* 3. the login page                                                   */
+/* ------------------------------------------------------------------ */
+/* A soft pool of light behind the mark. */
+static void glow(int cx, int cy, int r, u32 c, int strength) {
+    /* One blend per pixel with an alpha that falls off with the square of
+       the distance.  Stacking translucent discs instead loses a bit of red
+       to integer rounding on every layer, which reads as a dark halo. */
+    int r2 = r * r;
+    for (int y = -r; y <= r; y++) {
+        for (int x = -r; x <= r; x++) {
+            int d2 = x * x + y * y;
+            if (d2 >= r2) continue;
+            int a = strength * (r2 - d2) / r2;
+            if (a > 0) blend_px(cx + x, cy + y, c, a);
+        }
+    }
+}
+
+static int g_fx, g_fy, g_fw, g_fh = 44;
+
+static void field_geom(void) {
+    int w = g_fb.w / 3;
+    if (w > 340) w = 340;
+    if (w < 240) w = 240;
+    g_fw = w;
+    g_fx = (g_fb.w - w) / 2;
+    g_fy = g_fb.h / 2 - 112 + 202;
+}
+
+/* only the field is repainted while the user types: the background, the
+   glow and the type take 20 ms and never change */
+static void draw_field(const char *pwd, int caret) {
+    field_geom();
+    fill_round(g_fx, g_fy, g_fw, g_fh, 13, C_FIELD);
+    stroke_round(g_fx, g_fy, g_fw, g_fh, 13, C_ACCENT, 150);
+    int n = (int)strlen(pwd);
+    if (n == 0) {
+        draw_text(g_fx + 20, g_fy + 12, "输入密码", C_DIM, &g_font_body);
+    } else {
+        for (int i = 0; i < n; i++)
+            fill_circle(g_fx + 26 + i * 15, g_fy + 22, 3, C_TEXT);
+        if (caret) fill_rect(g_fx + 22 + n * 15, g_fy + 12, 2, 20, C_ACCENT);
+    }
+}
+
+static void draw_login(const BootInfo *bi) {
+    int W = g_fb.w, H = g_fb.h;
+    vgrad(0, 0, W, H, C_BG, C_BG2);
+
+    int cx = W / 2;
+    int acy = H / 2 - 112;
+    glow(cx, acy, 200, C_ACCENT, 24);
+    draw_mark(cx, acy, 96, 255, C_ACCENT);
+
+    text_c(acy + 68, "Lweios", C_TEXT, &g_font_brand);
+    text_c(acy + 136, "名义上是 weios，心里是 Linux", mixc(C_ACCENT, C_DIM, 0.45f),
+           &g_font_body);
+
+    char sub[128];
+    snprintf(sub, sizeof sub, "%s · Linux %s", bi->branch, bi->kver);
+    text_c(acy + 166, sub, C_DIM, &g_font_small);
+
+    field_geom();
+    text_c(g_fy + 60, "密码可留空 · 按回车进入系统", mixc(C_DIM, C_BG, 0.22f), &g_font_body);
+
+    char foot[96];
+    snprintf(foot, sizeof foot, "Lweios 1.1 · %s", bi->branch);
+    draw_text(34, H - 34, foot, C_DIM, &g_font_small);
+
+    time_t now = time(NULL);
+    struct tm *tm = localtime(&now);
+    char tb[16];
+    strftime(tb, sizeof tb, "%H:%M", tm);
+    draw_text(W - 34 - text_width(tb, &g_font_small), H - 34, tb, C_DIM, &g_font_small);
+}
+
+/* swallow whatever the user's last keystroke left in the queue (usually the
+   key release of Enter), so the desktop does not read it as "open a shell" */
+static void drain(int kbd) {
+    struct input_event ev;
+    while (read(kbd, &ev, sizeof ev) == (ssize_t)sizeof ev) { }
+}
+
+static void clock_text(char *out, int cap) {
+    time_t now = time(NULL);
+    struct tm *tm = localtime(&now);
+    strftime(out, cap, "%H:%M", tm);
+}
+
+static void login_loop(int kbd, const BootInfo *bi) {
+    char pwd[20] = "";
+    char clock_now[8], clock_shown[8];
+    int shift = 0, caret = 1, n = 0;
+    u64 last = now_ms();
+
+    clock_text(clock_shown, sizeof clock_shown);
+    draw_login(bi);
+    draw_field(pwd, caret);
+    fb_flush();
+
+    for (;;) {
+        struct pollfd pfd = { kbd, POLLIN, 0 };
+        int pr = poll(&pfd, 1, 460);
+        int dirty = 0;
+
+        if (pr > 0 && (pfd.revents & POLLIN)) {
+            struct input_event ev;
+            while (read(kbd, &ev, sizeof ev) == (ssize_t)sizeof ev) {
+                if (ev.type != EV_KEY) continue;
+                if (ev.code == KEY_LEFTSHIFT || ev.code == KEY_RIGHTSHIFT) {
+                    shift = ev.value != 0;
+                    continue;
+                }
+                if (ev.value != 1) continue;
+                if (ev.code == KEY_ENTER || ev.code == KEY_KPENTER) { drain(kbd); return; }
+                if (ev.code == KEY_BACKSPACE) {
+                    if (n > 0) { pwd[--n] = 0; caret = 1; last = now_ms(); dirty = 1; }
+                } else if (ev.code == KEY_ESC) {
+                    n = 0; pwd[0] = 0; caret = 1; last = now_ms(); dirty = 1;
+                } else {
+                    int c = key_char(ev.code, shift);
+                    if (c >= 32 && c < 127 && n < (int)sizeof pwd - 1) {
+                        pwd[n++] = (char)c;
+                        pwd[n] = 0;
+                        caret = 1;
+                        last = now_ms();
+                        dirty = 1;
+                    }
+                }
+            }
+        } else {
+            u64 now = now_ms();
+            if (now - last > 460) { caret = !caret; last = now; dirty = 1; }
+            /* the clock is part of the page, so a new minute means a repaint */
+            clock_text(clock_now, sizeof clock_now);
+            if (strcmp(clock_now, clock_shown)) {
+                memcpy(clock_shown, clock_now, sizeof clock_shown);
+                draw_login(bi);
+                draw_field(pwd, caret);
+                fb_flush();
+                dirty = 0;
+            }
+        }
+        if (dirty) {
+            draw_field(pwd, caret);
+            fb_flush_rect(g_fx - 2, g_fy - 2, g_fw + 4, g_fh + 4);
+        }
+    }
+}
+
+void boot_intro(int kbd, const BootInfo *bi) {
+    if (!g_fb.ready) return;
+
+    /* the logo is already on screen - it went up before the disk probe -
+       so give it one beat of the sweeping line and then move on */
+    u64 t0 = now_ms();
+    while (now_ms() - t0 < 420) {
+        draw_boot(now_ms(), bi->branch);
+        fb_flush();
+        usleep(30000);
+    }
+    if (kbd < 0) return;
+
+    int W = g_fb.w, H = g_fb.h;
+    size_t sz = (size_t)W * H * 4;
+    u32 *snap = malloc(sz), *bg = malloc(sz);
+    if (!snap || !bg) { free(snap); free(bg); login_loop(kbd, bi); return; }
+
+    memcpy(snap, g_fb.buf, sz);
+
+    /* paint the page that is waiting behind the boot screen */
+    u32 *save = g_fb.buf;
+    g_fb.buf = bg;
+    draw_login(bi);
+    draw_field("", 0);
+    g_fb.buf = save;
+
+    shrink_left(snap, bg);
+    free(snap);
+    free(bg);
+
+    login_loop(kbd, bi);
+}
+
+void boot_reveal(void) {
+    if (!g_fb.ready) return;
+    int W = g_fb.w, H = g_fb.h;
+    size_t sz = (size_t)W * H * 4;
+    u32 *snap = malloc(sz);
+    if (!snap) return;
+    memcpy(snap, g_fb.buf, sz);
+    for (int i = 0; i <= 6; i++) {
+        fb_clear(rgb(0, 0, 0));
+        blit_scaled(snap, W, H, 0, 0, W, H, 255 * i / 6, 0);
+        fb_flush();
+        usleep(13000);
+    }
+    free(snap);
+}

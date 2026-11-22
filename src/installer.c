@@ -648,13 +648,15 @@ static int install(const char *src_dir) {
     }
     char cfg[640];
     snprintf(cfg, sizeof cfg,
-        "set timeout=2\n"
+        "set timeout=1\n"
+        "set timeout_style=hidden\n"
         "set default=0\n"
         "menuentry \"Lweios 1.1\" {\n"
         "    insmod all_video\n"
         "    set gfxmode=1024x768x32\n"
         "    set gfxpayload=1024x768x32\n"
-        "    linux /boot/vmlinuz console=ttyS0,115200\n"
+        "    linux /boot/vmlinuz console=ttyS0,115200 quiet loglevel=3"
+        " vt.global_cursor_default=0\n"
         "    initrd /boot/initramfs.cpio.gz%s\n"
         "}\n",
         g_have_comp ? " /boot/components.cpio.gz" : "");

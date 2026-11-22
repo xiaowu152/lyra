@@ -7,8 +7,8 @@
 
 | 分支 | 内核 | ISO | 定位 |
 |---|---|---|---|
-| `latest` | Linux **7.3.4**-arch1-1 · Arch 预编译 | 21.5 MB | 上游最新，新驱动新特性 |
-| `stable` | Linux **6.18.63**-2-lts · Arch 预编译 | 20.6 MB | LTS 长期支持，只收修复 |
+| `latest` | Linux **7.3.4**-arch1-1 · Arch 预编译 | 24.0 MB | 上游最新，新驱动新特性 |
+| `stable` | Linux **6.18.63**-2-lts · Arch 预编译 | 23.1 MB | LTS 长期支持，只收修复 |
 | `minimal` | Linux **6.18.63** · 自建 tinyconfig | **7.7 MB** | 自研桌面 + 组件目录 + 三种安装方式 |
 
 三个分支共用同一份 `src/`，差异全部收在 `variants/*.mk` 的几行变量里：
@@ -23,6 +23,30 @@
 `minimal` 因此从"最小可运行"变成"自带桌面的系统本体"：启动页、终端、安装器、
 HTTPS 客户端，加上下面这套组件机制。7.7 MB 的 ISO 里系统本体只占 6 MB，
 剩下 1.7 MB 是可选组件的仓库。
+
+## 开机这一秒
+
+按下电源之后，屏幕上不该出现任何一行字。Lweios 的顺序是这样：
+
+| 阶段 | 时间 | 屏幕上 |
+|---|---|---|
+| GRUB 静默等待 | 1 s | 黑；按住 Shift 才出菜单 |
+| 内核启动 | 1.1 s | 黑（`quiet loglevel=3`，日志只进 kmsg 和串口） |
+| logo | 1.1 s 起 | 先出 logo，再去找磁盘、配网卡 |
+| 停顿 | 0.42 s | 进度线扫过，不假装知道进度 |
+| 缩小、左滑 | 0.56 s | 整页缩成一张小卡，滑出左边，露出登录页 |
+| 登录页 | 2.1 s（内核计时） | 头像、密码框、回车 |
+
+`blit_scaled()` 对每个目标像素取源像素块的均值，所以 1024 宽的一页缩到 120
+宽仍然像一页纸，而不是马赛克。动画 30 fps，最后 40% 才开始淡出——先变小，
+再消失，不是直接透明掉。
+
+登录页不校验密码，回车就进。这一版还没有用户系统，它存在的意义是把"开机"
+和"用系统"分成两件事；真要密码，得先有 `/etc/shadow` 和一套 PAM 之类的东西，
+那是另一个量级的工程。
+
+从加电到能敲键盘，QEMU 里大约 4 秒：固件和 GRUB 占了两秒，内核一秒，剩下的
+就是这段动画。
 
 ## 组件：本体之外的一切
 
@@ -112,14 +136,14 @@ btrfs/xfs、绝大多数网卡驱动和文件系统。XZ 压缩，`CC_OPTIMIZE_F
 | | latest | stable | minimal |
 |---|---|---|---|
 | 内核 | 17.4 MB | 16.5 MB | 2.3 MB |
-| init（静态，含字库和安装器） | 4.4 MB | 4.4 MB | 2.0 MB |
+| init（静态，含字库、开机页和安装器） | 4.4 MB | 4.4 MB | 2.1 MB |
 | HTTPS 客户端（mbedTLS，静态） | – | – | 1.6 MB |
-| initramfs.cpio.gz | 3.0 MB | 3.0 MB | 2.7 MB |
+| initramfs.cpio.gz | 3.8 MB | 3.9 MB | 2.8 MB |
 | 组件仓库（5 个包 + 索引） | – | – | 1.7 MB |
 | 安装器要写的 GRUB 组件 | 146 KB | 146 KB | 146 KB |
-| **ISO** | **21.5 MB** | **20.6 MB** | **7.7 MB** |
+| **ISO** | **24.0 MB** | **23.1 MB** | **7.7 MB** |
 
-minimal 的 init 只有 2.0 MB，是因为字库用了精简档：去掉 24px 标题字库（1.6 MB），
+minimal 的 init 只有 2.1 MB，是因为字库用了精简档：去掉 24px 标题字库（1.6 MB），
 正文从 GB2312 全集 7544 字收到一级 4536 字（0.8 MB），标题回落到 16px。
 多出来的 1.6 MB 是 HTTPS：busybox 1.36 的 TLS 只到 TLS 1.2，而且它那条 ECDHE/X25519
 路径跟现在的服务器握不上手（对端直接回 `alert 20: bad_record_mac`），所以 `https://`
@@ -229,6 +253,16 @@ minimal lweios:/# uname -a
 三个分支的网络都实测过：`ping -c 2 10.0.2.2` 收到 2/2 回复，`nslookup example.com`
 解析出 IPv4 与 IPv6 地址。minimal 用的是内建 e1000，不加载任何模块。
 
+开机时序是量出来的，不是估的——`/proc/uptime` 每一行都打到串口：
+
+```
+init 拿到 framebuffer   1.13 s
+logo 上屏               1.16 s
+登录页可以输入           2.10 s
+```
+
+这里的时间都是内核计时；加上固件和 GRUB，QEMU 里从加电到能敲键盘约 4 秒。
+
 minimal 的 HTTPS 是端到端验过的，不是"驱动 probe 成功"那种：
 
 ```
@@ -261,7 +295,9 @@ minimal lweios:/# head -c 15 /tmp/a
 组件目录 `store.png`、装好之后的 `store-installed.png`、安装方式页 `install-mode.png`、
 便携安装后的硬盘系统 `install-portable-boot.png`。
 
-截图在 `shots/`：三个分支的开机页 `latest.png`、`stable.png`、`minimal.png`，标题区特写
+截图在 `shots/`：开机 logo `boot.png`、缩小左滑的中途 `boot-handoff.png`、
+登录页 `login.png` 与输入密码后的 `login-typed.png`，
+三个分支的桌面 `latest.png`、`stable.png`、`minimal.png`，标题区特写
 `logo-closeup.png`，安装器的四步 `install-pick.png`、`install-confirm.png`、
 `install-progress.png`、`install-done.png`，装好后从硬盘启动的 `install-boot.png`，
 网络实测 `minimal-net.png`，HTTPS 实测 `minimal-https.png`，以及 GRUB 菜单
@@ -278,6 +314,11 @@ minimal lweios:/# head -c 15 /tmp/a
 所以"直接映射显存"这条捷径在发行版内核上走不通。minimal 内核虽然是自己编的，
 但这段代码三个分支共用，没有走另一条路。
 
+第二个坑更安静：fbcon 会在你画完的东西上继续写字。内核任何一条 printk（包括
+自己往 `/dev/kmsg` 打的调试信息）都可能变成屏幕角上一个孤零零的字符——第一版
+开机页右下角就挂着一个来源不明的 `37`。init 拿到 framebuffer 后第一件事是把
+控制台切到 `KD_GRAPHICS`，从此 fbcon 不再碰这块屏幕，日志只走 kmsg 和串口。
+
 ## 已知限制
 
 - 从光盘跑时 initramfs 全在内存里，重启即还原；装到硬盘后才有持久化
@@ -290,6 +331,8 @@ minimal lweios:/# head -c 15 /tmp/a
 - 组件按 x86_64 + musl 静态编译，换架构要重编；目前没有签名，只有 sha256
 - `minimal` 的 HTTPS 不校验证书：没有 CA store，和 busybox 的取舍一样；也没有浏览器，
   `wget` 能拿到 https 页面，但"用浏览器上网"要求另一套东西
+- 登录页不校验密码：没有用户系统，回车即进；`Esc` 清空输入
+- GRUB 菜单默认隐藏（`timeout_style=hidden`），开机时按住 Shift 才出现
 - `latest` / `stable` 的 e1000 模块只认 Intel 82540EM（QEMU `-device e1000`）
 
 ## 目录
@@ -297,6 +340,8 @@ minimal lweios:/# head -c 15 /tmp/a
 ```
 lweios/
 ├── src/                init（PID 1）、安装器、组件目录、终端、fb、字体、图标
+│   ├── boot.c          开机页、缩小左滑的转场、登录页
+│   ├── keymap.c        US 键位表（终端与登录框共用）
 │   ├── store.c         组件目录页（P 键）
 │   └── lwepkg          命令行组件安装器（装进 /bin）
 ├── variants/           三个分支的变量：内核、字体档、ISO 名
