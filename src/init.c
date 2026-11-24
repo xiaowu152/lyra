@@ -29,8 +29,8 @@ int store_run(int kbd);
 #include <linux/kd.h>
 #include <linux/vt.h>
 
-/* set by the build: -DVARIANT_BRANCH and -DVARIANT_TAGLINE come from
-   variants/<branch>.mk, so one binary per branch, one shared source */
+/* set by the build: -DVARIANT_BRANCH comes from variants/<branch>.mk,
+   so one binary per branch, one shared source */
 #ifndef VARIANT_BRANCH
 #define VARIANT_BRANCH "latest"
 #endif
@@ -40,10 +40,6 @@ int store_run(int kbd);
 #else
 #define HEAD_FONT (&g_font_head)
 #endif
-#ifndef VARIANT_TAGLINE
-#define VARIANT_TAGLINE "\xe5\x86\x85\xe6\xa0\xb8\xe4\xb8\x8d\xe6\x98\xaf\xe8\x87\xaa\xe5\xb7\xb1\xe5\x86\x99\xe7\x9a\x84"
-#endif
-
 /* ------------------------------------------------------------------ */
 /* system facts                                                        */
 /* ------------------------------------------------------------------ */
@@ -275,8 +271,6 @@ static void draw_splash(void) {
     draw_text(bx + 19, 64, VARIANT_BRANCH, bc, &g_font_small);
 
     draw_text(94, 96, "Lweios", C_TEXT, &g_font_brand);
-    draw_text(100, 186, "名义上是 weios，心里是 Linux", C_ACCENT, &g_font_body);
-    draw_text(100, 212, VARIANT_TAGLINE, C_DIM, &g_font_body);
 
     int x = 96, y = 250, w = 832, h = 348;
     fill_round(x, y, w, h, 16, C_CARD);
@@ -422,7 +416,7 @@ int main(void) {
     }
     /* the logo goes up before the probes: a black screen while the kernel
        looks for a disk reads as a hang, and this one takes ~600 ms */
-    boot_logo(VARIANT_BRANCH);
+    boot_logo();
     gather_info();
     net_setup();
     disk_setup();
@@ -441,7 +435,7 @@ int main(void) {
     dbg("keyboard fd=%d\n", kbd);
 
     /* logo, the shrink to the left, the login page; returns on Enter */
-    BootInfo bi = { VARIANT_BRANCH, kver_short(), VARIANT_TAGLINE };
+    BootInfo bi = { VARIANT_BRANCH, kver_short() };
     dbg("logo is up, handing over to the login page\n");
     boot_intro(kbd, &bi);
     dbg("login done\n");

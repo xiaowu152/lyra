@@ -15,7 +15,6 @@ include variants/$(VARIANT).mk
 CC      := gcc
 CFLAGS  := -O2 -static -Wall -Wextra -Wno-unused-parameter -Isrc
 CFLAGS  += -DVARIANT_BRANCH='"$(VARIANT_BRANCH)"'
-CFLAGS  += -DVARIANT_TAGLINE='"$(KERNEL_NOTE)"'
 
 ifeq ($(FONT_PROFILE),lean)
 CFLAGS  += -DFONT_LEAN=1

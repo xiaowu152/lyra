@@ -86,29 +86,20 @@ static void glow(int cx, int cy, int r, u32 c, int strength);
 /* ------------------------------------------------------------------ */
 /* 1. the boot page                                                    */
 /* ------------------------------------------------------------------ */
-static void draw_boot(u64 ms, const char *branch) {
+/* Nothing but the mark.  A progress line, even an honest indeterminate
+   one, tells the user "this is taking a while"; a still logo reads as
+   "it is already here". */
+static void draw_boot(void) {
     int W = g_fb.w, H = g_fb.h;
     vgrad(0, 0, W, H, C_BG, C_BG2);
-    int mcy = H / 2 - 64;
-    glow(W / 2, mcy, 190, C_ACCENT, 22);
-    draw_mark(W / 2, mcy, 96, 255, C_ACCENT);
-
-    text_c(mcy + 72, "Lweios", C_TEXT, &g_font_brand);
-    text_c(mcy + 142, branch, C_DIM, &g_font_body);
-
-    /* an indeterminate line: we do not know how long the disk probe will
-       take, so pretending to measure it would be a lie */
-    int pw = 200, px = (W - pw) / 2, py = mcy + 186;
-    fill_round(px, py, pw, 3, 2, rgb(34, 42, 64));
-    float t = (float)(ms % 1200) / 1200.0f;
-    float e = t < 0.5f ? 2 * t * t : 1 - 2 * (1 - t) * (1 - t);
-    int sw = 58;
-    fill_round(px + (int)((pw - sw) * e), py, sw, 3, 2, C_ACCENT);
+    int cy = H / 2;
+    glow(W / 2, cy, 240, C_ACCENT, 24);
+    draw_mark(W / 2, cy, 148, 255, C_ACCENT);
 }
 
-void boot_logo(const char *branch) {
+void boot_logo(void) {
     if (!g_fb.ready) return;
-    draw_boot(now_ms(), branch);
+    draw_boot();
     fb_flush();
 }
 
@@ -278,12 +269,10 @@ static void draw_login(const BootInfo *bi) {
     draw_mark(cx, acy, 96, 255, C_ACCENT);
 
     text_c(acy + 68, "Lweios", C_TEXT, &g_font_brand);
-    text_c(acy + 136, "名义上是 weios，心里是 Linux", mixc(C_ACCENT, C_DIM, 0.45f),
-           &g_font_body);
 
     char sub[128];
     snprintf(sub, sizeof sub, "%s · Linux %s", bi->branch, bi->kver);
-    text_c(acy + 166, sub, C_DIM, &g_font_small);
+    text_c(acy + 138, sub, C_DIM, &g_font_small);
 
     field_geom();
     text_c(g_fy + 60, "密码可留空 · 按回车进入系统", mixc(C_DIM, C_BG, 0.22f), &g_font_body);
@@ -377,13 +366,11 @@ void boot_intro(int kbd, const BootInfo *bi) {
     if (!g_fb.ready) return;
 
     /* the logo is already on screen - it went up before the disk probe -
-       so give it one beat of the sweeping line and then move on */
-    u64 t0 = now_ms();
-    while (now_ms() - t0 < 420) {
-        draw_boot(now_ms(), bi->branch);
-        fb_flush();
-        usleep(30000);
-    }
+       so let it sit for one beat and then move on.  Nothing on this page
+       animates, so it is painted once and left alone. */
+    draw_boot();
+    fb_flush();
+    usleep(420000);
     if (kbd < 0) return;
 
     int W = g_fb.w, H = g_fb.h;

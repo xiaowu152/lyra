@@ -4,12 +4,11 @@
 typedef struct {
     const char *branch;
     const char *kver;
-    const char *tagline;
 } BootInfo;
 
 /* The logo, drawn as early as the framebuffer allows - before the hardware
    probes that take the better part of a second. */
-void boot_logo(const char *branch);
+void boot_logo(void);
 
 /* Hold the logo for a beat, shrink it into the left edge, then run the login
    page until the user presses Enter.  Returns immediately if there is no
