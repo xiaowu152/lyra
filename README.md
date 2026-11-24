@@ -35,6 +35,10 @@ HTTPS 客户端，加上下面这套组件机制。7.7 MB 的 ISO 里系统本�
 | 缩小、左滑 | 0.56 s | 整页缩成一张小卡，滑出左边，露出登录页 |
 | 登录页 | 2.5 s（内核计时） | 头像、密码框、回车 |
 
+mark 是一块近白的方角砖，L 是从砖里切掉的，不是画在砖上的。更早一版是 26% 圆角
+的蓝块、圆头笔画、顶上还有一道高光——那是 App 图标的语法，看着像玩具。现在圆角
+收到 8%，笔画是直角，整枚只剩白和背景色，蓝留给界面里的光标和焦点框。
+
 开机页上只有 mark，没有产品名、没有分支名、没有进度条。进度条是诚实的，但它
 也在告诉用户"这件事需要等"——而磁盘探测本来就在 logo 后面跑，用户不需要知道。
 一个静止的 logo 读完是"已经到了"，一条爬动的线读完是"还没好"。
@@ -50,7 +54,7 @@ HTTPS 客户端，加上下面这套组件机制。7.7 MB 的 ISO 里系统本�
 从加电到能敲键盘，QEMU 里大约 4 秒：固件和 GRUB 占了两秒，内核一秒，剩下的
 就是这段动画。
 
-录屏在 `shots/boot.mp4`：1024×768、60 fps、5.08 秒、没有声音。它比看起来难拍——
+录屏在 `shots/boot.mp4`：1024×768、60 fps、4.65 秒、没有声音。它比看起来难拍——
 QEMU 每 `screendump` 一帧都会让 vCPU 停一下，可客户机的时钟不会停，于是 0.56 秒
 的转场在画面里只剩 0.2 秒，而且越到后面跳得越厉害。最后的拍法是：让 ISO 用 8 倍
 慢速跑一遍转场，每一帧把自己的动画参数 `t` 打到串口，再按 `t` 把帧放回 0.56 秒的
@@ -306,7 +310,7 @@ minimal lweios:/# head -c 15 /tmp/a
 
 截图在 `shots/`：开机 logo `boot.png`、缩小左滑的中途 `boot-handoff.png`、
 登录页 `login.png` 与输入密码后的 `login-typed.png`，
-三个分支的桌面 `latest.png`、`stable.png`、`minimal.png`，标题区特写
+三个分支的桌面 `latest.png`、`stable.png`、`minimal.png`，标志的 1× 与放大
 `logo-closeup.png`，安装器的四步 `install-pick.png`、`install-confirm.png`、
 `install-progress.png`、`install-done.png`，装好后从硬盘启动的 `install-boot.png`，
 网络实测 `minimal-net.png`，HTTPS 实测 `minimal-https.png`，以及 GRUB 菜单

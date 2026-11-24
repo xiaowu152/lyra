@@ -34,6 +34,7 @@
 #define C_ACCENT  rgb(88, 156, 240)
 #define C_FIELD   rgb(18, 24, 40)
 #define C_WHITE   rgb(255, 255, 255)
+#define C_MARK    rgb(237, 241, 248)
 
 /* ------------------------------------------------------------------ */
 /* helpers                                                             */
@@ -62,23 +63,31 @@ static float ease_in_out(float t) {
 }
 
 /* ------------------------------------------------------------------ */
-/* the mark: a rounded tile with an L cut out of it                    */
+/* the mark: a pale tile with an L cut out of it                       */
 /* ------------------------------------------------------------------ */
+/* The first mark was a 26%-round blue tile with round-capped strokes,
+   which is the shape an OS gives an app icon, and it read like one:
+   friendly, soft, a little childish.  This one is a stamp.  The corner
+   is barely eased, the L is cut square out of the tile instead of drawn
+   on it, and the tile is white - so the only colour left on the boot
+   page is the pool of light behind it. */
 static void draw_mark(int cx, int cy, int size, int alpha, u32 tint) {
     if (size < 12 || alpha <= 0) return;
     int x = cx - size / 2, y = cy - size / 2;
-    int r = size * 26 / 100;
+    int r = size * 7 / 100;
     fill_round_alpha(x, y, size, size, r, tint, alpha);
-    /* the top half catches a little more light, like a real tile */
-    fill_round_alpha(x + 1, y + 1, size - 2, size / 2, r - 2, C_WHITE, alpha * 12 / 255);
 
-    int bw = size * 14 / 100;
-    int bh = size * 47 / 100;
-    int bx = cx - size * 18 / 100;
-    int by = cy - size * 23 / 100;
-    int hw = size * 34 / 100;
-    fill_round_alpha(bx, by, bw, bh, bw / 2, C_WHITE, alpha);
-    fill_round_alpha(bx, by + bh - bw, hw, bw, bw / 2, C_WHITE, alpha);
+    /* The letter is a hole, so it is painted in the colour the page has
+       here (11,15,26); the tile never moves far enough for that to be
+       off by more than a level.  Only ever called at alpha 255. */
+    u32 cut = rgb(11, 15, 26);
+    int bw = size * 105 / 1000;        /* stroke: 10.5% of the tile */
+    int bx = x + size * 26 / 100;
+    int by = y + size * 16 / 100;
+    int bh = size * 68 / 100;
+    int hw = size * 55 / 100;
+    fill_round_alpha(bx, by, bw, bh, 0, cut, alpha);
+    fill_round_alpha(bx, by + bh - bw, hw, bw, 0, cut, alpha);
 }
 
 static void glow(int cx, int cy, int r, u32 c, int strength);
@@ -94,7 +103,7 @@ static void draw_boot(void) {
     vgrad(0, 0, W, H, C_BG, C_BG2);
     int cy = H / 2;
     glow(W / 2, cy, 240, C_ACCENT, 24);
-    draw_mark(W / 2, cy, 148, 255, C_ACCENT);
+    draw_mark(W / 2, cy, 136, 255, C_MARK);
 }
 
 void boot_logo(void) {
@@ -110,7 +119,7 @@ void boot_logo(void) {
    covers, which is what makes a 1024-wide page still look like a page at
    120 pixels wide.  Corners are clipped against a rounded mask. */
 static void blit_scaled(const u32 *src, int sw, int sh, int dx, int dy,
-                        int dw, int dh, int alpha, int rad) {
+                        int dw, int dh, int alpha, int rad, int feather) {
     if (dw <= 0 || dh <= 0 || alpha <= 0) return;
     if (dw == sw && dh == sh && rad == 0) {
         /* 1:1 - no sampling, no divisions per pixel; this is the path the
@@ -167,6 +176,15 @@ static void blit_scaled(const u32 *src, int sw, int sh, int dx, int dy,
             }
             int n = (sx1 - sx0) * (sy1 - sy0);
             int a = alpha * cov / 255;
+            if (feather > 0) {
+                /* the page is a picture of a page, not a card: its edge is
+                   feathered so the eye follows the mark leaving, not the
+                   rectangle it was painted on */
+                int ex = i < dw - 1 - i ? i : dw - 1 - i;
+                int ey = j < dh - 1 - j ? j : dh - 1 - j;
+                int e = ex < ey ? ex : ey;
+                if (e < feather) a = a * e * e / (feather * feather);
+            }
             u32 d = g_fb.buf[py * g_fb.w + pxx];
             int dr = (d >> g_fb.rpos) & 255, dg = (d >> g_fb.gpos) & 255, db = (d >> g_fb.bpos) & 255;
             int sr = rs / n, sg = gs / n, sb = bs / n;
@@ -203,7 +221,9 @@ static void shrink_left(const u32 *snap, const u32 *bg) {
         if (rad < 3) rad = 3;
 
         memcpy(g_fb.buf, bg, sz);
-        blit_scaled(snap, W, H, dx, dy, dw, dh, alpha, rad);
+        int feather = dw / 7;
+        if (feather < 4) feather = 4;
+        blit_scaled(snap, W, H, dx, dy, dw, dh, alpha, rad, feather);
         fb_flush();
         if (t >= 1) break;
 
@@ -266,7 +286,7 @@ static void draw_login(const BootInfo *bi) {
     int cx = W / 2;
     int acy = H / 2 - 112;
     glow(cx, acy, 200, C_ACCENT, 24);
-    draw_mark(cx, acy, 96, 255, C_ACCENT);
+    draw_mark(cx, acy, 96, 255, C_MARK);
 
     text_c(acy + 68, "Lweios", C_TEXT, &g_font_brand);
 
@@ -403,7 +423,7 @@ void boot_reveal(void) {
     memcpy(snap, g_fb.buf, sz);
     for (int i = 0; i <= 6; i++) {
         fb_clear(rgb(0, 0, 0));
-        blit_scaled(snap, W, H, 0, 0, W, H, 255 * i / 6, 0);
+        blit_scaled(snap, W, H, 0, 0, W, H, 255 * i / 6, 0, 0);
         fb_flush();
         usleep(13000);
     }
