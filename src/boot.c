@@ -34,7 +34,6 @@
 #define C_ACCENT  rgb(88, 156, 240)
 #define C_FIELD   rgb(18, 24, 40)
 #define C_WHITE   rgb(255, 255, 255)
-#define C_MARK    rgb(237, 241, 248)
 
 /* ------------------------------------------------------------------ */
 /* helpers                                                             */
@@ -63,31 +62,23 @@ static float ease_in_out(float t) {
 }
 
 /* ------------------------------------------------------------------ */
-/* the mark: a pale tile with an L cut out of it                       */
+/* the mark: a rounded tile with an L cut out of it                    */
 /* ------------------------------------------------------------------ */
-/* The first mark was a 26%-round blue tile with round-capped strokes,
-   which is the shape an OS gives an app icon, and it read like one:
-   friendly, soft, a little childish.  This one is a stamp.  The corner
-   is barely eased, the L is cut square out of the tile instead of drawn
-   on it, and the tile is white - so the only colour left on the boot
-   page is the pool of light behind it. */
 static void draw_mark(int cx, int cy, int size, int alpha, u32 tint) {
     if (size < 12 || alpha <= 0) return;
     int x = cx - size / 2, y = cy - size / 2;
-    int r = size * 7 / 100;
+    int r = size * 26 / 100;
     fill_round_alpha(x, y, size, size, r, tint, alpha);
+    /* the top half catches a little more light, like a real tile */
+    fill_round_alpha(x + 1, y + 1, size - 2, size / 2, r - 2, C_WHITE, alpha * 12 / 255);
 
-    /* The letter is a hole, so it is painted in the colour the page has
-       here (11,15,26); the tile never moves far enough for that to be
-       off by more than a level.  Only ever called at alpha 255. */
-    u32 cut = rgb(11, 15, 26);
-    int bw = size * 105 / 1000;        /* stroke: 10.5% of the tile */
-    int bx = x + size * 26 / 100;
-    int by = y + size * 16 / 100;
-    int bh = size * 68 / 100;
-    int hw = size * 55 / 100;
-    fill_round_alpha(bx, by, bw, bh, 0, cut, alpha);
-    fill_round_alpha(bx, by + bh - bw, hw, bw, 0, cut, alpha);
+    int bw = size * 14 / 100;
+    int bh = size * 47 / 100;
+    int bx = cx - size * 18 / 100;
+    int by = cy - size * 23 / 100;
+    int hw = size * 34 / 100;
+    fill_round_alpha(bx, by, bw, bh, bw / 2, C_WHITE, alpha);
+    fill_round_alpha(bx, by + bh - bw, hw, bw, bw / 2, C_WHITE, alpha);
 }
 
 static void glow(int cx, int cy, int r, u32 c, int strength);
@@ -103,7 +94,7 @@ static void draw_boot(void) {
     vgrad(0, 0, W, H, C_BG, C_BG2);
     int cy = H / 2;
     glow(W / 2, cy, 240, C_ACCENT, 24);
-    draw_mark(W / 2, cy, 136, 255, C_MARK);
+    draw_mark(W / 2, cy, 148, 255, C_ACCENT);
 }
 
 void boot_logo(void) {
@@ -286,7 +277,7 @@ static void draw_login(const BootInfo *bi) {
     int cx = W / 2;
     int acy = H / 2 - 112;
     glow(cx, acy, 200, C_ACCENT, 24);
-    draw_mark(cx, acy, 96, 255, C_MARK);
+    draw_mark(cx, acy, 96, 255, C_ACCENT);
 
     text_c(acy + 68, "Lweios", C_TEXT, &g_font_brand);
 
