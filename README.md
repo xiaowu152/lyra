@@ -1,12 +1,19 @@
 # Lweios
 
+> **0.1 预览版** · 2026-11-26
+>
+> 第一个公开版本，只在 QEMU 里验证过。驱动只覆盖 QEMU 的 e1000 网卡、IDE 磁盘
+> 和 PS/2 输入，网络是固定 IP、没有 DHCP——装到真实硬件上大概率看不到磁盘、
+> 键鼠不动。定位是「能启动、能装、能用的实验」，不是日常可用的发行版。
+> 具体边界见[已知限制](#已知限制)。
+
 同一个系统，三个分支。脸还是 weios 的——启动画面、4-bit 抗锯齿字库、终端手感；
 心是 Linux 的——内核、驱动、网络栈、文件系统全部现成，一行内核代码都不用自己写。
 
 | 分支 | 内核 | ISO | 定位 |
 |---|---|---|---|
 | `latest` | Linux **7.3.4**-arch1-1 · Arch 预编译 | 24.0 MB | 上游最新，新驱动新特性 |
-| `stable` | Linux **6.18.63**-2-lts · Arch 预编译 | 23.1 MB | LTS 长期支持，只收修复 |
+| `stable` | Linux **6.18.63**-2-lts · Arch 预编译 | 23.2 MB | LTS 长期支持，只收修复 |
 | `minimal` | Linux **6.18.63** · 自建 tinyconfig | **7.7 MB** | 自研桌面 + 组件目录 + 三种安装方式 |
 
 三个分支共用同一份 `src/`，差异全部收在 `variants/*.mk` 的几行变量里：
@@ -170,7 +177,7 @@ btrfs/xfs、绝大多数网卡驱动和文件系统。XZ 压缩，`CC_OPTIMIZE_F
 | initramfs.cpio.gz | 4.0 MB | 3.9 MB | 2.8 MB |
 | 组件仓库（5 个包 + 索引） | – | – | 1.7 MB |
 | 安装器要写的 GRUB 组件 | 146 KB | 146 KB | 146 KB |
-| **ISO** | **24.0 MB** | **23.1 MB** | **7.7 MB** |
+| **ISO** | **24.0 MB** | **23.2 MB** | **7.7 MB** |
 
 minimal 的 init 只有 2.1 MB，是因为字库用了精简档：去掉 24px 标题字库（1.6 MB），
 正文从 GB2312 全集 7544 字收到一级 4536 字（0.8 MB），标题回落到 16px。
@@ -350,11 +357,21 @@ minimal lweios:/# head -c 15 /tmp/a
 
 ## 已知限制
 
+**硬件**——这一节决定它能不能装在你的机器上：
+
+- 磁盘只认 IDE/PIIX（`ata_piix`）：没有 AHCI、没有 NVMe，
+  绝大多数 SATA 与 NVMe 机器在安装器里一块盘都看不到
+- 输入只认 PS/2（`psmouse`）：没有 `usbhid` / `xhci_hcd`，USB 键鼠不动
+- 网络只有 e1000（Intel 82540EM，QEMU 的型号）；`latest` / `stable` 把它编成模块，
+  `minimal` 编进内核
+- 网络是固定 IP（`10.0.2.15`，QEMU user net），没有 DHCP 客户端
+- `minimal` 是单核、无 ACPI、无 USB、无模块：换硬件要重编内核
+
+**系统**：
+
 - 从光盘跑时 initramfs 全在内存里，重启即还原；装到硬盘后才有持久化
-- 网络是固定 IP（QEMU user net），没有跑 DHCP 客户端
 - 只支持 32bpp framebuffer
 - 终端只处理 ASCII 和少量 ANSI 序列，中文不显示
-- `minimal` 是单核、无 ACPI、无模块：换硬件要重编内核
 - 组件列表写死在 `src/store.c`（只有中文说明和排序），仓库里多出来的组件不会
   自动出现在目录页；要让新组件上榜得改那一行，重编 init
 - 组件按 x86_64 + musl 静态编译，换架构要重编；目前没有签名，只有 sha256
@@ -364,7 +381,15 @@ minimal lweios:/# head -c 15 /tmp/a
 - 鼠标指针能移动，但还没有可点的目标：安装器按 `I`、组件目录按 `P`，dock 上的
   图标只是图标
 - GRUB 菜单默认隐藏（`timeout_style=hidden`），开机时按住 Shift 才出现
-- `latest` / `stable` 的 e1000 模块只认 Intel 82540EM（QEMU `-device e1000`）
+
+## 许可
+
+Lweios 自己的代码是 MIT，见 [`LICENSE`](LICENSE)。
+
+ISO 里还打包了 Linux 内核（GPL-2.0）、BusyBox（GPL-2.0）、GRUB（GPL-3.0）、
+mbedTLS（Apache-2.0），以及组件仓库里的 nano / Lua / SQLite / TCC / dropbear。
+每个组件的版本、许可证与源码地址都列在 [`THIRD-PARTY.md`](THIRD-PARTY.md)；
+分发 ISO 时保留这两个文件即可。
 
 ## 目录
 
@@ -386,5 +411,7 @@ lweios/
 │                       fetch-kernels.sh / run.sh / shot.sh
 │                       build.sh 还会用 grub-mkimage 生成安装器要写的 core.img
 ├── shots/              实测截图
+├── LICENSE             MIT（Lweios 自己的代码）
+├── THIRD-PARTY.md      内核、BusyBox、GRUB、组件包的许可证与源码地址
 └── lweios-*.iso        三个分支的可启动镜像
 ```
