@@ -13,7 +13,7 @@ void boot_logo(void);
 /* Hold the logo for a beat, shrink it into the left edge, then run the login
    page until the user presses Enter.  Returns immediately if there is no
    keyboard, so a headless boot still reaches the desktop. */
-void boot_intro(int kbd, const BootInfo *bi);
+void boot_intro(int kbd, int mouse, const BootInfo *bi);
 
 /* Fade whatever is already in the back buffer in from black. */
 void boot_reveal(void);

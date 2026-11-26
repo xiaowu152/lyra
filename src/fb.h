@@ -52,6 +52,10 @@ void vline(int x, int y, int h, u32 c);
 void draw_line(int x0, int y0, int x1, int y1, u32 c);
 void draw_circle(int cx, int cy, int r, u32 c);
 void copy_rect(int dx, int dy, int sx, int sy, int w, int h);
+void fb_cursor_warp(int x, int y);
+void fb_cursor_move(int dx, int dy);
+int  fb_cursor_x(void);
+int  fb_cursor_y(void);
 void scroll_rect(int x, int y, int w, int h, int dy);
 
 #endif

@@ -57,12 +57,15 @@ int fb_init(void *unused) {
     return 0;
 }
 
+static void cursor_paint_hw(void);
+
 void fb_flush(void) {
     if (!g_fb.ready) return;
     u8 *dst = (u8 *)g_fb.hw;
     u8 *src = (u8 *)g_fb.buf;
     for (int y = 0; y < g_fb.h; y++)
         memcpy(dst + y * g_fb.pitch, src + y * g_fb.w * 4, g_fb.w * 4);
+    cursor_paint_hw();
 
     /* simpledrm hands out a shadow buffer: the stores above only reach it.
        A pan request is what makes the fbdev damage helper blit the shadow
@@ -83,6 +86,7 @@ void fb_flush_rect(int x, int y, int w, int h) {
     for (int r = 0; r < h; r++)
         memcpy((u8 *)g_fb.hw + (off_t)(y + r) * g_fb.pitch + (off_t)x * 4,
                g_fb.buf + (y + r) * g_fb.w + x, (size_t)w * 4);
+    cursor_paint_hw();
     struct fb_var_screeninfo v = g_vi;
     v.xoffset = 0;
     v.yoffset = 0;
@@ -302,3 +306,80 @@ void copy_rect(int dx, int dy, int sx, int sy, int w, int h) {
 void scroll_rect(int x, int y, int w, int h, int dy) {
     copy_rect(x, y, x, y + dy, w, h - dy);
 }
+
+/* ------------------------------------------------------------------ */
+/* software cursor                                                     */
+/* ------------------------------------------------------------------ */
+/* There is no compositor and no X here: the pointer is pixels we put on
+   the scanout ourselves.  It never enters the back buffer, which is what
+   makes it cheap - moving it is two small rectangle copies, one to erase
+   the old position and one to paint the new one. */
+#define CUR_W 13
+#define CUR_H 21
+static const char g_cursor[CUR_H][CUR_W + 1] = {
+    "2            ",
+    "22           ",
+    "212          ",
+    "21122        ",
+    "211122       ",
+    "2111122      ",
+    "21111122     ",
+    "211111122    ",
+    "2111111122   ",
+    "21111111122  ",
+    "211111111122 ",
+    "2111112222222",
+    "21122122     ",
+    "21222112     ",
+    "222 22122    ",
+    "22   2122    ",
+    "     2212    ",
+    "      2122   ",
+    "      2222   ",
+    "       2     ",
+    "             ",
+};
+static int g_curx = -1, g_cury = -1;
+
+static void cursor_paint_hw(void) {
+    if (!g_fb.ready || g_curx < 0) return;
+    u32 white = rgb(255, 255, 255);
+    u32 edge = rgb(9, 13, 23);
+    for (int j = 0; j < CUR_H; j++) {
+        int y = g_cury + j;
+        if ((unsigned)y >= (unsigned)g_fb.h) continue;
+        u32 *row = (u32 *)((u8 *)g_fb.hw + (off_t)y * g_fb.pitch);
+        for (int i = 0; i < CUR_W; i++) {
+            int x = g_curx + i;
+            if ((unsigned)x >= (unsigned)g_fb.w) continue;
+            char v = g_cursor[j][i];
+            if (v == '1') row[x] = white;
+            else if (v == '2') row[x] = edge;
+        }
+    }
+}
+
+void fb_cursor_warp(int x, int y) {
+    if (!g_fb.ready) return;
+    if (x > g_fb.w - CUR_W) x = g_fb.w - CUR_W;
+    if (y > g_fb.h - CUR_H) y = g_fb.h - CUR_H;
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
+    int ox = g_curx, oy = g_cury;
+    if (x == ox && y == oy) return;
+    if (ox >= 0) {
+        g_curx = -1;                     /* erase without repainting it */
+        fb_flush_rect(ox, oy, CUR_W, CUR_H);
+    }
+    g_curx = x;
+    g_cury = y;
+    fb_flush_rect(x, y, CUR_W, CUR_H);
+}
+
+void fb_cursor_move(int dx, int dy) {
+    if (g_curx < 0 || (dx == 0 && dy == 0)) return;
+    fb_cursor_warp(g_curx + dx, g_cury + dy);
+}
+
+int fb_cursor_x(void) { return g_curx; }
+int fb_cursor_y(void) { return g_cury; }

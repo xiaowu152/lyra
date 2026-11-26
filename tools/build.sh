@@ -43,6 +43,8 @@ cat > rootfs/etc/lwepkg.conf <<EOS
 LWEPKG_URL=http://10.0.2.2:8000
 EOS
 if [ -n "$KMOD" ]; then cp "$KMOD" rootfs/lib/e1000.ko; fi
+# the pointer driver, when this branch's kernel ships it as a module
+[ -f "vendor/$BRANCH/psmouse.ko" ] && cp "vendor/$BRANCH/psmouse.ko" rootfs/lib/
 if [ -n "$DMOD" ]; then
     cp "$DMOD" rootfs/lib/ata_piix.ko
     # the installer reads the ISO off /dev/sr0, which needs the CD-ROM stack

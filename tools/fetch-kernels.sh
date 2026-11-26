@@ -32,7 +32,8 @@ fetch_one() {
         "usr/lib/modules/$ver/kernel/drivers/ata/ata_piix.ko.zst" \
         "usr/lib/modules/$ver/kernel/drivers/cdrom/cdrom.ko.zst" \
         "usr/lib/modules/$ver/kernel/drivers/scsi/sr_mod.ko.zst" \
-        "usr/lib/modules/$ver/kernel/fs/isofs/isofs.ko.zst"
+        "usr/lib/modules/$ver/kernel/fs/isofs/isofs.ko.zst" \
+        "usr/lib/modules/$ver/kernel/drivers/input/mouse/psmouse.ko.zst"
     cp "$CACHE/x-$branch/usr/lib/modules/$ver/vmlinuz" "$dir/vmlinuz"
     zstd -d -q -f "$CACHE/x-$branch/usr/lib/modules/$ver/kernel/drivers/net/ethernet/intel/e1000/e1000.ko.zst" \
         -o "$dir/e1000.ko"
@@ -41,6 +42,10 @@ fetch_one() {
     zstd -d -q -f "$CACHE/x-$branch/usr/lib/modules/$ver/kernel/drivers/cdrom/cdrom.ko.zst" -o "$dir/cdrom.ko"
     zstd -d -q -f "$CACHE/x-$branch/usr/lib/modules/$ver/kernel/drivers/scsi/sr_mod.ko.zst" -o "$dir/sr_mod.ko"
     zstd -d -q -f "$CACHE/x-$branch/usr/lib/modules/$ver/kernel/fs/isofs/isofs.ko.zst" -o "$dir/isofs.ko"
+    # the pointer: the Arch kernels build psmouse as a module and i8042
+    # itself is built in, so this one file is the whole difference between
+    # a cursor and no cursor
+    zstd -d -q -f "$CACHE/x-$branch/usr/lib/modules/$ver/kernel/drivers/input/mouse/psmouse.ko.zst" -o "$dir/psmouse.ko"
     echo "$branch: vmlinuz $(stat -c%s "$dir/vmlinuz") bytes"
 }
 

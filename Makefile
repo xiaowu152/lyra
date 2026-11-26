@@ -27,8 +27,9 @@ FONT_SRC := src/font_data.c
 endif
 
 SRC     := src/init.c src/boot.c src/installer.c src/store.c src/term.c src/keymap.c \
-           src/fb.c src/icons.c src/font.c $(FONT_SRC) src/icons_data.c
-HDR     := src/types.h src/fb.h src/font.h src/term.h src/icons.h src/boot.h src/keymap.h
+           src/fb.c src/mouse.c src/icons.c src/font.c $(FONT_SRC) src/icons_data.c
+HDR     := src/types.h src/fb.h src/font.h src/term.h src/icons.h src/boot.h src/keymap.h \
+           src/mouse.h
 
 # Each branch gets its own build directory, so switching VARIANT can never
 # reuse a binary compiled with the other font atlas.

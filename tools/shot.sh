@@ -20,9 +20,10 @@ QPID=$!
 sleep "$BOOT_WAIT"
 
 python3 - "$MON" "$SHOT" "${KEYS[@]}" <<'PY'
-import socket, sys, time
+import os, socket, sys, time
 mon, shot = sys.argv[1], sys.argv[2]
 keys = sys.argv[3:]
+move = os.environ.get("MOUSE_MOVE", "")
 s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 s.connect(mon)
 time.sleep(0.2)
@@ -36,7 +37,9 @@ def cmd(c, wait=0.25):
 for k in keys:
     cmd("sendkey " + k, 0.2)
 if keys:
-    time.sleep(float(__import__("os").environ.get("KEYS_WAIT", "0.9")))
+    time.sleep(float(os.environ.get("KEYS_WAIT", "0.9")))
+if move:
+    cmd("mouse_move " + move, 0.5)
 cmd("screendump " + shot, 0.9)
 PY
 

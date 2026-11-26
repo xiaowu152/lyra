@@ -4,6 +4,7 @@
 #include "font.h"
 #include "icons.h"
 #include "boot.h"
+#include "mouse.h"
 
 /* installer.c - full-screen installer, returns -1 when cancelled */
 int installer_run(int kbd);
@@ -190,7 +191,8 @@ static void gather_info(void) {
 static void load_mod(const char *path) {
     int fd = open(path, O_RDONLY);
     if (fd < 0) return;
-    (void)syscall(SYS_finit_module, fd, "", 0);
+    long r = syscall(SYS_finit_module, fd, "", 0);
+    if (r < 0) dbg("mod %s: errno %d\n", path, errno);
     close(fd);
 }
 
@@ -434,13 +436,39 @@ int main(void) {
     int kbd = find_keyboard();
     dbg("keyboard fd=%d\n", kbd);
 
+    /* The Arch kernels keep psmouse as a module: without it the i8042 AUX
+       port exists but nothing is attached behind it.  Its probe takes a few
+       hundred milliseconds after finit_module returns, so ask, wait, ask
+       again instead of sleeping a number that will be wrong on slow boots.
+       The minimal kernel has psmouse built in and never needs this. */
+    load_mod("/lib/psmouse.ko");
+    int mouse = -1;
+    for (int i = 0; i < 12 && mouse < 0; i++) {
+        mouse = mouse_open();
+        if (mouse < 0) usleep(80000);
+    }
+    dbg("mouse fd=%d\n", mouse);
+    {
+        FILE *f = fopen("/proc/bus/input/devices", "r");
+        if (f) {
+            char line[256];
+            while (fgets(line, sizeof line, f))
+                if (!strncmp(line, "N: Name=", 8)) dbg("input %s", line + 3);
+            fclose(f);
+        }
+    }
+
     /* logo, the shrink to the left, the login page; returns on Enter */
     BootInfo bi = { VARIANT_BRANCH, kver_short() };
     dbg("logo is up, handing over to the login page\n");
-    boot_intro(kbd, &bi);
+    boot_intro(kbd, mouse, &bi);
     dbg("login done\n");
 
     draw_splash();
+    fb_flush();
+    /* a headless-but-pointing machine (no keyboard, so boot_intro returned
+       before the login page) still gets a pointer on the desktop */
+    if (mouse >= 0 && fb_cursor_x() < 0) fb_cursor_warp(g_fb.w / 2, g_fb.h / 2);
     dbg("splash drawn\n");
     boot_reveal();
     dbg("desktop revealed\n");
@@ -453,16 +481,19 @@ int main(void) {
     term_init(&term, (g_fb.w - TERM_X * 2) / CELL_W, (g_fb.h - TERM_Y - 24) / CELL_H);
 
     for (;;) {
-        struct pollfd pfd[2];
-        int nfd = 0;
-        if (kbd >= 0) { pfd[nfd].fd = kbd; pfd[nfd].events = POLLIN; nfd++; }
+        struct pollfd pfd[3];
+        int ki = -1, mi = -1, ti = -1, nfd = 0;
+        if (kbd >= 0) { ki = nfd; pfd[nfd].fd = kbd; pfd[nfd].events = POLLIN; nfd++; }
+        if (mouse >= 0) { mi = nfd; pfd[nfd].fd = mouse; pfd[nfd].events = POLLIN; nfd++; }
         if (!splash && term.master >= 0) {
-            pfd[nfd].fd = term.master; pfd[nfd].events = POLLIN; nfd++;
+            ti = nfd; pfd[nfd].fd = term.master; pfd[nfd].events = POLLIN; nfd++;
         }
         int pr = poll(pfd, nfd, 60);
 
+        if (pr > 0 && mi >= 0 && (pfd[mi].revents & POLLIN)) mouse_read(mouse);
+
         int any = 0;
-        if (pr > 0 && kbd >= 0 && (pfd[0].revents & POLLIN)) {
+        if (pr > 0 && ki >= 0 && (pfd[ki].revents & POLLIN)) {
             if (splash) {
                 /* peek at the actual key: I opens the installer, everything
                    else drops into the shell */

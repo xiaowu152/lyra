@@ -14,6 +14,7 @@
  */
 #define _GNU_SOURCE
 #include "boot.h"
+#include "mouse.h"
 #include "fb.h"
 #include "font.h"
 #include "keymap.h"
@@ -312,23 +313,35 @@ static void clock_text(char *out, int cap) {
     strftime(out, cap, "%H:%M", tm);
 }
 
-static void login_loop(int kbd, const BootInfo *bi) {
+static void login_loop(int kbd, int mouse, const BootInfo *bi) {
     char pwd[20] = "";
     char clock_now[8], clock_shown[8];
     int shift = 0, caret = 1, n = 0;
     u64 last = now_ms();
 
     clock_text(clock_shown, sizeof clock_shown);
+    /* The pointer arrives with the login page, not with the logo: the boot
+       screen is a still image and a cursor on it would look like debris.
+       It starts below the field rather than at the centre, where it would
+       sit on top of the wordmark. */
+    if (mouse >= 0) fb_cursor_warp(g_fb.w / 2, g_fb.h * 76 / 100);
     draw_login(bi);
     draw_field(pwd, caret);
     fb_flush();
 
     for (;;) {
-        struct pollfd pfd = { kbd, POLLIN, 0 };
-        int pr = poll(&pfd, 1, 460);
+        struct pollfd pfd[2];
+        int ki = -1, mi = -1, nfd = 0;
+        if (kbd >= 0) { ki = nfd; pfd[nfd].fd = kbd; pfd[nfd].events = POLLIN; nfd++; }
+        if (mouse >= 0) { mi = nfd; pfd[nfd].fd = mouse; pfd[nfd].events = POLLIN; nfd++; }
+        int pr = poll(pfd, nfd, 460);
         int dirty = 0;
+        int keyev = pr > 0 && ki >= 0 && (pfd[ki].revents & POLLIN);
+        int mev = pr > 0 && mi >= 0 && (pfd[mi].revents & POLLIN);
 
-        if (pr > 0 && (pfd.revents & POLLIN)) {
+        if (mev) mouse_read(mouse);
+
+        if (keyev) {
             struct input_event ev;
             while (read(kbd, &ev, sizeof ev) == (ssize_t)sizeof ev) {
                 if (ev.type != EV_KEY) continue;
@@ -353,7 +366,7 @@ static void login_loop(int kbd, const BootInfo *bi) {
                     }
                 }
             }
-        } else {
+        } else if (!mev) {
             u64 now = now_ms();
             if (now - last > 460) { caret = !caret; last = now; dirty = 1; }
             /* the clock is part of the page, so a new minute means a repaint */
@@ -373,7 +386,7 @@ static void login_loop(int kbd, const BootInfo *bi) {
     }
 }
 
-void boot_intro(int kbd, const BootInfo *bi) {
+void boot_intro(int kbd, int mouse, const BootInfo *bi) {
     if (!g_fb.ready) return;
 
     /* the logo is already on screen - it went up before the disk probe -
@@ -387,7 +400,7 @@ void boot_intro(int kbd, const BootInfo *bi) {
     int W = g_fb.w, H = g_fb.h;
     size_t sz = (size_t)W * H * 4;
     u32 *snap = malloc(sz), *bg = malloc(sz);
-    if (!snap || !bg) { free(snap); free(bg); login_loop(kbd, bi); return; }
+    if (!snap || !bg) { free(snap); free(bg); login_loop(kbd, mouse, bi); return; }
 
     memcpy(snap, g_fb.buf, sz);
 
@@ -402,7 +415,7 @@ void boot_intro(int kbd, const BootInfo *bi) {
     free(snap);
     free(bg);
 
-    login_loop(kbd, bi);
+    login_loop(kbd, mouse, bi);
 }
 
 void boot_reveal(void) {
