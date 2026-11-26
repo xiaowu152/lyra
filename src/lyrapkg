@@ -1,12 +1,12 @@
 #!/bin/sh
-# lwepkg - Lweios component installer.
+# lyrapkg - Lyra component installer.
 #
-#   lwepkg update            refresh the catalogue
-#   lwepkg list              everything the repository offers
-#   lwepkg info NAME         one component in detail
-#   lwepkg install NAME      download, verify, unpack
-#   lwepkg remove NAME       delete exactly the files it brought
-#   lwepkg installed         what is on this machine right now
+#   lyrapkg update            refresh the catalogue
+#   lyrapkg list              everything the repository offers
+#   lyrapkg info NAME         one component in detail
+#   lyrapkg install NAME      download, verify, unpack
+#   lyrapkg remove NAME       delete exactly the files it brought
+#   lyrapkg installed         what is on this machine right now
 #
 # A component is a plain tar.gz rooted at "/" - no dependency solver, no
 # database.  Everything in the repository is self-contained by construction,
@@ -17,11 +17,11 @@
 # pocket install has nothing but the system itself, so it is the network case
 # that matters there.
 
-CONF=/etc/lwepkg.conf
+CONF=/etc/lyrapkg.conf
 [ -r "$CONF" ] && . "$CONF"
-URL=${LWEPKG_URL:-http://10.0.2.2:8000}
-IDX=${LWEPKG_INDEX:-/var/lib/lwepkg/index}
-DB=/var/lib/lwepkg
+URL=${LYRAPKG_URL:-http://10.0.2.2:8000}
+IDX=${LYRAPKG_INDEX:-/var/lib/lyrapkg/index}
+DB=/var/lib/lyrapkg
 LOCAL="/repo /media/repo"
 
 mkdir -p "$DB/installed"
@@ -105,7 +105,7 @@ cmd_install() {
         say "$name 已经装好了"; return 0
     fi
 
-    t=/tmp/lwepkg-$name.tgz
+    t=/tmp/lyrapkg-$name.tgz
     rel="pkgs/$name-$ver.tar.gz"
     say "获取 $name $ver（$(human "$bytes")）"
     if p=$(local_file "$rel"); then
@@ -158,5 +158,5 @@ case "$1" in
     install)   shift; cmd_install "$1" ;;
     remove)    shift; cmd_remove "$1" ;;
     installed) cmd_installed ;;
-    *)         echo "用法：lwepkg [update|list|info|install|remove|installed] [组件名]"; exit 1 ;;
+    *)         echo "用法：lyrapkg [update|list|info|install|remove|installed] [组件名]"; exit 1 ;;
 esac

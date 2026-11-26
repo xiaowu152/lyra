@@ -3,7 +3,7 @@
 #
 # The other two branches ship a distribution kernel untouched (17 MB of
 # generic hardware support).  This one starts from `make tinyconfig` and
-# switches on exactly the drivers Lweios needs: simpledrm + fbcon for the
+# switches on exactly the drivers Lyra needs: simpledrm + fbcon for the
 # framebuffer, i8042/atkbd for the keyboard, e1000 for the NIC, devtmpfs and
 # initramfs support.  Everything else - ACPI, modules, SMP, cgroups, sound,
 # USB, most filesystems - stays out.

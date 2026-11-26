@@ -73,7 +73,7 @@ static void dbg(const char *fmt, ...) {
         close(fd);
         if (r > 0) { t[r] = 0; up = atof(t); }
     }
-    int n = snprintf(buf, sizeof buf, "lweios[%6.2f]: ", up);
+    int n = snprintf(buf, sizeof buf, "lyra[%6.2f]: ", up);
     va_list ap; va_start(ap, fmt);
     n += vsnprintf(buf + n, sizeof buf - n, fmt, ap);
     va_end(ap);
@@ -272,7 +272,7 @@ static void draw_splash(void) {
     fill_circle(bx + 11, 71, 3, bc);
     draw_text(bx + 19, 64, VARIANT_BRANCH, bc, &g_font_small);
 
-    draw_text(94, 96, "Lweios", C_TEXT, &g_font_brand);
+    draw_text(94, 96, "Lyra", C_TEXT, &g_font_brand);
 
     int x = 96, y = 250, w = 832, h = 348;
     fill_round(x, y, w, h, 16, C_CARD);
@@ -335,7 +335,7 @@ static void draw_term_frame(Term *t) {
     fill_rect(0, 0, g_fb.w, 48, rgb(19, 24, 39));
     fill_rect(0, 47, g_fb.w, 1, rgb(36, 45, 68));
     draw_dots(20, 19);
-    draw_text(90, 13, "Lweios 终端 — /bin/sh", C_TEXT, &g_font_body);
+    draw_text(90, 13, "Lyra 终端 — /bin/sh", C_TEXT, &g_font_body);
     char kbuf[128];
     snprintf(kbuf, sizeof kbuf, "Linux %s · %s", kver_short(), S.arch);
     const char *kstr = kbuf;
@@ -384,7 +384,7 @@ static void handle_keys(int fd, Term *t, int *shift, int *ctrl, int *any, int ac
 int main(void) {
     setenv("TZ", "CST-8", 1);
     tzset();
-    sethostname("lweios", 6);
+    sethostname("lyra", 4);
     mkdir("/proc", 0555);
     mkdir("/sys", 0555);
     mkdir("/dev", 0755);
@@ -428,9 +428,9 @@ int main(void) {
     if (mount("/dev/sr0", "/media", "iso9660", MS_RDONLY, "") != 0)
         (void)mount("/dev/sr0", "/media", "iso9660", MS_RDONLY, "block=2048");
     /* seed the catalogue from the disc so the page opens without waiting on
-       a network timeout; lwepkg will refresh it from the network on demand */
-    (void)!system("mkdir -p /var/lib/lwepkg && cp /media/repo/index "
-                  "/var/lib/lwepkg/index 2>/dev/null");
+       a network timeout; lyrapkg will refresh it from the network on demand */
+    (void)!system("mkdir -p /var/lib/lyrapkg && cp /media/repo/index "
+                  "/var/lib/lyrapkg/index 2>/dev/null");
     dbg("info: %s / %s\n", S.kver, S.disp);
 
     int kbd = find_keyboard();
@@ -520,7 +520,7 @@ int main(void) {
                 splash = 0;
                 term_start_shell(&term);
                 /* let the shell print its banner, then clear it away so the
-                   first thing on screen is the Lweios prompt */
+                   first thing on screen is the Lyra prompt */
                 usleep(220000);
                 /* ^L clears the banner; the empty line after it makes the
                    shell draw a fresh prompt, otherwise the screen stays

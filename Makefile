@@ -1,4 +1,4 @@
-# Lweios - three branches, one tree.
+# Lyra - three branches, one tree.
 #
 #   make VARIANT=latest  iso     newest upstream kernel   (default)
 #   make VARIANT=stable  iso     LTS kernel
@@ -58,7 +58,7 @@ print-%:
 	@echo "$($*)"
 
 clean:
-	rm -rf build rootfs iso lweios*.iso
+	rm -rf build rootfs iso lyra*.iso
 
 distclean: clean
 	rm -rf build/font_lean

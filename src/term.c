@@ -64,22 +64,22 @@ int term_start_shell(Term *t) {
     pid_t pid = forkpty(&master, NULL, NULL, &ws);
     if (pid < 0) {
         int k = open("/dev/kmsg", 1);
-        if (k >= 0) { char b[64]; int n = snprintf(b, sizeof b, "lweios: forkpty failed %d\n", errno); (void)!write(k, b, n); close(k); }
+        if (k >= 0) { char b[64]; int n = snprintf(b, sizeof b, "lyra: forkpty failed %d\n", errno); (void)!write(k, b, n); close(k); }
         return -1;
     }
     if (pid == 0) {
         setenv("TERM", "linux", 1);
-        setenv("PS1", "lweios:\\w# ", 1);
+        setenv("PS1", "lyra:\\w# ", 1);
         setenv("PATH", "/bin:/sbin:/usr/bin:/usr/sbin", 1);
         setenv("HOME", "/root", 1);
         execl("/bin/busybox", "busybox", "sh", "-l", "-i", NULL);
         int k = open("/dev/kmsg", 1);
-        if (k >= 0) { char b[64]; int n = snprintf(b, sizeof b, "lweios: execl failed %d\n", errno); (void)!write(k, b, n); close(k); }
+        if (k >= 0) { char b[64]; int n = snprintf(b, sizeof b, "lyra: execl failed %d\n", errno); (void)!write(k, b, n); close(k); }
         _exit(127);
     }
     fcntl(master, F_SETFL, fcntl(master, F_GETFL, 0) | O_NONBLOCK);
     int k = open("/dev/kmsg", 1);
-    if (k >= 0) { char b[80]; int n = snprintf(b, sizeof b, "lweios: pty pid=%d fd=%d\n", (int)pid, master); (void)!write(k, b, n); close(k); }
+    if (k >= 0) { char b[80]; int n = snprintf(b, sizeof b, "lyra: pty pid=%d fd=%d\n", (int)pid, master); (void)!write(k, b, n); close(k); }
     t->master = master;
     t->pid = pid;
     return 0;

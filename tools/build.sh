@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build one Lweios branch: initramfs (our init + busybox + optionally the
+# Build one Lyra branch: initramfs (our init + busybox + optionally the
 # e1000 module) wrapped in a GRUB ISO around a kernel.
 #
 # Nothing here compiles a kernel - except for the minimal branch, whose
@@ -34,13 +34,13 @@ strip --strip-all rootfs/init 2>/dev/null || true
 cp vendor/busybox rootfs/bin/busybox
 [ -f "build/$VARIANT/https" ] && cp "build/$VARIANT/https" rootfs/bin/https
 # the component client and the place it looks for a repository
-cp src/lwepkg rootfs/bin/lwepkg
-chmod +x rootfs/bin/lwepkg
-cat > rootfs/etc/lwepkg.conf <<EOS
+cp src/lyrapkg rootfs/bin/lyrapkg
+chmod +x rootfs/bin/lyrapkg
+cat > rootfs/etc/lyrapkg.conf <<EOS
 # where the optional components live.  The live disc and a typical install
 # both carry a copy, so this URL only matters on a pocket install or when
 # the repository has moved.
-LWEPKG_URL=http://10.0.2.2:8000
+LYRAPKG_URL=http://10.0.2.2:8000
 EOS
 if [ -n "$KMOD" ]; then cp "$KMOD" rootfs/lib/e1000.ko; fi
 # the pointer driver, when this branch's kernel ships it as a module
@@ -85,7 +85,7 @@ EOS
 fi
 
 cat > rootfs/etc/issue <<EOF
-Lweios 0.1 ($BRANCH)  ·  $FLAVOR  ·  输入 uname -a 看看内核
+Lyra 0.1 ($BRANCH)  ·  $FLAVOR  ·  输入 uname -a 看看内核
 EOF
 
 printf 'nameserver 10.0.2.3\n' > rootfs/etc/resolv.conf

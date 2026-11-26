@@ -1,4 +1,4 @@
-# Lweios
+# Lyra
 
 > **0.1 预览版** · 2026-11-26
 >
@@ -21,7 +21,7 @@
 
 ## 现在的优先级：体验
 
-从 2026-11-15 起，Lweios 不再追体积纪录。`record` 分支留在归档里，主线只做一件事：
+从 2026-11-15 起，Lyra 不再追体积纪录。`record` 分支留在归档里，主线只做一件事：
 **让它好用**。镜像小、开机快是设计收敛的结果，不是 KPI——为了一个好用的系统，
 该装的东西就装，该花的内存就花。
 
@@ -31,7 +31,7 @@ HTTPS 客户端，加上下面这套组件机制。7.7 MB 的 ISO 里系统本�
 
 ## 开机这一秒
 
-按下电源之后，屏幕上不该出现任何一行字。Lweios 的顺序是这样：
+按下电源之后，屏幕上不该出现任何一行字。Lyra 的顺序是这样：
 
 | 阶段 | 时间 | 屏幕上 |
 |---|---|---|
@@ -90,7 +90,7 @@ PS/2 这条路在两个地方不一样。自建的 minimal 内核把 i8042 和 p
 
 | 层 | 内容 | 装不装 |
 |---|---|---|
-| 本体 | 内核、init、busybox、自研桌面、HTTPS 客户端、lwepkg | 一定有 |
+| 本体 | 内核、init、busybox、自研桌面、HTTPS 客户端、lyrapkg | 一定有 |
 | 组件 | 编辑器、语言、数据库、编译器、SSH…… | 想要的才装 |
 
 组件是普通的 `tar.gz`，解包到 `/` 就能用——没有依赖求解器，没有数据库，每个包
@@ -101,9 +101,9 @@ nano|8.2|282115|f63c5e37...|editors|nano text editor with syntax highlighting
 ```
 
 启动页按 **P** 打开组件目录：↑↓ 选，Enter 装，R 卸，U 刷新；终端里也可以用
-`lwepkg list / install / remove`。目录页和命令行共用同一份索引、同一个下载器。
+`lyrapkg list / install / remove`。目录页和命令行共用同一份索引、同一个下载器。
 
-来源按顺序找三处：网卡起来之后的仓库（`/etc/lwepkg.conf` 的 `LWEPKG_URL`）、
+来源按顺序找三处：网卡起来之后的仓库（`/etc/lyrapkg.conf` 的 `LYRAPKG_URL`）、
 光盘上的 `/media/repo`、装到硬盘时带过去的 `/repo`。所以一张盘不联网也能装；
 袖珍安装只有目录、没有包，必须联网。
 
@@ -193,9 +193,9 @@ minimal 的 init 只有 2.1 MB，是因为字库用了精简档：去掉 24px �
 仓库里三个 git 分支，切过去直接 `make iso` 就是对应版本：
 
 ```bash
-git checkout latest    && make iso     # -> lweios-latest.iso
-git checkout stable    && make iso     # -> lweios-stable.iso
-git checkout minimal   && make iso     # -> lweios-minimal.iso
+git checkout latest    && make iso     # -> lyra-latest.iso
+git checkout stable    && make iso     # -> lyra-stable.iso
+git checkout minimal   && make iso     # -> lyra-minimal.iso
 ```
 
 也可以不切分支，用变量指定：
@@ -235,7 +235,7 @@ tools/run.sh minimal    # 指定分支
 等价的手动启动：
 
 ```bash
-qemu-system-x86_64 -cdrom lweios-minimal.iso -m 512 -vga std \
+qemu-system-x86_64 -cdrom lyra-minimal.iso -m 512 -vga std \
   -netdev user,id=n0 -device e1000,netdev=n0
 ```
 
@@ -269,7 +269,7 @@ ISO 里带图形安装器，启动页按 **I** 进入。不依赖 grub-install�
 虚拟机里要给它一块盘：
 
 ```bash
-qemu-system-x86_64 -cdrom lweios-latest.iso -m 512 -vga std \
+qemu-system-x86_64 -cdrom lyra-latest.iso -m 512 -vga std \
   -drive file=disk.img,format=raw,if=ide
 ```
 
@@ -280,14 +280,14 @@ minimal 分支把它们全编进内核，不加载任何模块。
 ## 实测
 
 ```
-latest  lweios:/# uname -a
-        Linux lweios 7.3.4-arch1-1 #1 SMP PREEMPT_DYNAMIC Wed, 11 Nov 2026 19:02:39 +0000 x86_64 GNU/Linux
+latest  lyra:/# uname -a
+        Linux lyra 7.3.4-arch1-1 #1 SMP PREEMPT_DYNAMIC Wed, 11 Nov 2026 19:02:39 +0000 x86_64 GNU/Linux
 
-stable  lweios:/# uname -a
-        Linux lweios 6.18.63-2-lts #1 SMP PREEMPT_DYNAMIC Wed, 11 Nov 2026 19:03:11 +0000 x86_64 GNU/Linux
+stable  lyra:/# uname -a
+        Linux lyra 6.18.63-2-lts #1 SMP PREEMPT_DYNAMIC Wed, 11 Nov 2026 19:03:11 +0000 x86_64 GNU/Linux
 
-minimal lweios:/# uname -a
-        Linux lweios 6.18.63 #1 Sun Nov 22 13:56:28 CST 2026 x86_64 GNU/Linux
+minimal lyra:/# uname -a
+        Linux lyra 6.18.63 #1 Sun Nov 22 13:56:28 CST 2026 x86_64 GNU/Linux
 ```
 
 三个分支的网络都实测过：`ping -c 2 10.0.2.2` 收到 2/2 回复，`nslookup example.com`
@@ -306,10 +306,10 @@ logo 上屏               1.16 s
 minimal 的 HTTPS 是端到端验过的，不是"驱动 probe 成功"那种：
 
 ```
-minimal lweios:/# wget -O /tmp/a https://example.com
+minimal lyra:/# wget -O /tmp/a https://example.com
                 TLS TLSv1.2, TLS-ECDHE-ECDSA-WITH-CHACHA20-POLY1305-SHA256
                 saved 928 bytes
-minimal lweios:/# head -c 15 /tmp/a
+minimal lyra:/# head -c 15 /tmp/a
                 HTTP/1.1 200 OK
 ```
 
@@ -322,8 +322,8 @@ minimal lweios:/# head -c 15 /tmp/a
 组件系统是三种安装方式各跑了一遍的：
 
 ```
-典型   便携安装之外再加 sqlite 和 tcc，装完 lwepkg list 五个都标 [installed]
-便携   lwepkg list -> nano [installed] lua [installed] dropbear [installed]
+典型   便携安装之外再加 sqlite 和 tcc，装完 lyrapkg list 五个都标 [installed]
+便携   lyrapkg list -> nano [installed] lua [installed] dropbear [installed]
                     sqlite / tcc 未安装，nano --version 在硬盘系统上可用
 袖珍   第一次打开目录五项全是"未安装"；选中 nano 回车，从 10.0.2.2:8000
        下载 275 KB、校验、解包，退出目录后 `nano --version` 直接能用
@@ -388,7 +388,7 @@ minimal lweios:/# head -c 15 /tmp/a
 
 ## 许可
 
-Lweios 自己的代码是 MIT，见 [`LICENSE`](LICENSE)。
+Lyra 自己的代码是 MIT，见 [`LICENSE`](LICENSE)。
 
 ISO 里还打包了 Linux 内核（GPL-2.0）、BusyBox（GPL-2.0）、GRUB（GPL-3.0）、
 mbedTLS（Apache-2.0），以及组件仓库里的 nano / Lua / SQLite / TCC / dropbear。
@@ -398,12 +398,12 @@ mbedTLS（Apache-2.0），以及组件仓库里的 nano / Lua / SQLite / TCC / d
 ## 目录
 
 ```
-lweios/
+lyra/
 ├── src/                init（PID 1）、安装器、组件目录、终端、fb、字体、图标
 │   ├── boot.c          开机页、缩小左滑的转场、登录页
 │   ├── keymap.c        US 键位表（终端与登录框共用）
 │   ├── store.c         组件目录页（P 键）
-│   └── lwepkg          命令行组件安装器（装进 /bin）
+│   └── lyrapkg          命令行组件安装器（装进 /bin）
 ├── variants/           三个分支的变量：内核、字体档、ISO 名
 ├── boot/grub/          grub.cfg 模板（@TITLE@ 由构建替换）
 ├── vendor/             预编译内核与模块（fetch-kernels.sh 获取）
@@ -415,7 +415,7 @@ lweios/
 │                       fetch-kernels.sh / run.sh / shot.sh
 │                       build.sh 还会用 grub-mkimage 生成安装器要写的 core.img
 ├── shots/              实测截图
-├── LICENSE             MIT（Lweios 自己的代码）
+├── LICENSE             MIT（Lyra 自己的代码）
 ├── THIRD-PARTY.md      内核、BusyBox、GRUB、组件包的许可证与源码地址
-└── lweios-*.iso        三个分支的可启动镜像
+└── lyra-*.iso        三个分支的可启动镜像
 ```

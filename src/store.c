@@ -6,7 +6,7 @@
  * font atlas always has the glyphs), plus the size and version the repository
  * reports for them.
  *
- * Enter installs, R removes, U refreshes.  lwepkg does the actual work; this
+ * Enter installs, R removes, U refreshes.  lyrapkg does the actual work; this
  * is only the face.
  */
 #include "types.h"
@@ -70,7 +70,7 @@ static char status[160];
 /* ------------------------------------------------------------------ */
 static void read_index(void) {
     memset(meta, 0, sizeof meta);
-    FILE *f = fopen("/var/lib/lwepkg/index", "r");
+    FILE *f = fopen("/var/lib/lyrapkg/index", "r");
     if (!f) return;
     char line[512];
     while (fgets(line, sizeof line, f)) {
@@ -100,7 +100,7 @@ static void read_index(void) {
 static void scan_installed(void) {
     char p[160];
     for (int i = 0; i < NDEF; i++) {
-        snprintf(p, sizeof p, "/var/lib/lwepkg/installed/%s", DEFS[i].name);
+        snprintf(p, sizeof p, "/var/lib/lyrapkg/installed/%s", DEFS[i].name);
         installed[i] = access(p, F_OK) == 0;
     }
 }
@@ -132,7 +132,7 @@ static void dots(int x, int y) {
 static void draw_page(void) {
     fb_clear(C_BG);
     dots(24, 19);
-    draw_text(90, 13, "Lweios 组件目录", C_TEXT, &g_font_body);
+    draw_text(90, 13, "Lyra 组件目录", C_TEXT, &g_font_body);
     draw_text(72, 64, "按需安装", C_TEXT, HEADF);
     draw_text(72, 112, "系统本体不包括这些程序 · 选中后从仓库下载，随时可以删掉",
               C_DIM, &g_font_body);
@@ -199,13 +199,13 @@ static int wait_key(int fd, int *val) {
     }
 }
 
-/* run lwepkg, echo its last line back into the page while it works */
+/* run lyrapkg, echo its last line back into the page while it works */
 static int run_pkg(const char *verb, int idx) {
     char cmd[256];
-    snprintf(cmd, sizeof cmd, "lwepkg %s %s 2>&1", verb, DEFS[idx].name);
+    snprintf(cmd, sizeof cmd, "lyrapkg %s %s 2>&1", verb, DEFS[idx].name);
     FILE *f = popen(cmd, "r");
     if (!f) {
-        snprintf(status, sizeof status, "启动 lwepkg 失败");
+        snprintf(status, sizeof status, "启动 lyrapkg 失败");
         status_kind = 2;
         return -1;
     }
@@ -233,7 +233,7 @@ static int run_pkg(const char *verb, int idx) {
     rc = pclose(f);
     if (rc == 0 && ok) { status_kind = 1; return 0; }
     status_kind = 2;
-    if (!status[0]) snprintf(status, sizeof status, "lwepkg 返回 %d", rc);
+    if (!status[0]) snprintf(status, sizeof status, "lyrapkg 返回 %d", rc);
     return -1;
 }
 
@@ -250,7 +250,7 @@ int store_run(int kbd) {
     if (!meta[0].known) {
         snprintf(status, sizeof status, "正在读取组件目录…");
         draw_page();
-        (void)!system("lwepkg update >/dev/null 2>&1");
+        (void)!system("lyrapkg update >/dev/null 2>&1");
         read_index();
         scan_installed();
         status[0] = 0;
@@ -268,7 +268,7 @@ int store_run(int kbd) {
         if (k == KEY_U) {
             snprintf(status, sizeof status, "正在刷新组件目录…");
             draw_page();
-            (void)!system("lwepkg update >/dev/null 2>&1");
+            (void)!system("lyrapkg update >/dev/null 2>&1");
             read_index();
             status[0] = 0;
         }

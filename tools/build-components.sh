@@ -2,7 +2,7 @@
 # Build the optional components and pack them into the on-disc repository.
 #
 #   components/<name>/   <- staging tree, exactly what the user gets
-#   repo/index           <- one line per component, parsed by lwepkg
+#   repo/index           <- one line per component, parsed by lyrapkg
 #   repo/pkgs/*.tar.gz   <- the payloads
 #
 # Everything is built with musl and linked statically: the base system has no

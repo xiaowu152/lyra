@@ -1,4 +1,4 @@
-/* boot.c - the first second of a Lweios session.
+/* boot.c - the first second of a Lyra session.
  *
  * Three things happen here, in this order:
  *
@@ -280,7 +280,7 @@ static void draw_login(const BootInfo *bi) {
     glow(cx, acy, 200, C_ACCENT, 24);
     draw_mark(cx, acy, 96, 255, C_ACCENT);
 
-    text_c(acy + 68, "Lweios", C_TEXT, &g_font_brand);
+    text_c(acy + 68, "Lyra", C_TEXT, &g_font_brand);
 
     char sub[128];
     snprintf(sub, sizeof sub, "%s · Linux %s", bi->branch, bi->kver);
@@ -290,7 +290,7 @@ static void draw_login(const BootInfo *bi) {
     text_c(g_fy + 60, "密码可留空 · 按回车进入系统", mixc(C_DIM, C_BG, 0.22f), &g_font_body);
 
     char foot[96];
-    snprintf(foot, sizeof foot, "Lweios 0.1 · %s", bi->branch);
+    snprintf(foot, sizeof foot, "Lyra 0.1 · %s", bi->branch);
     draw_text(34, H - 34, foot, C_DIM, &g_font_small);
 
     time_t now = time(NULL);

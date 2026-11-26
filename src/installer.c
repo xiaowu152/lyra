@@ -1,4 +1,4 @@
-/* installer.c - graphical installer for Lweios.
+/* installer.c - graphical installer for Lyra.
  *
  * Runs inside the live initramfs, draws with the same framebuffer and font
  * code as the splash screen, and writes a bootable system onto a disk:
@@ -149,8 +149,8 @@ static int scan_disks(void) {
 static void page_bg(int step) {
     fb_clear(C_BG);
     draw_text(72, 34, "安装程序", C_DIM, &g_font_body);
-    draw_text(68, 64, "Lweios", C_TEXT, &g_font_brand);
-    draw_text(72, 140, "把一个能自己启动的 Lweios 写进硬盘，之后不再需要这张光盘",
+    draw_text(68, 64, "Lyra", C_TEXT, &g_font_brand);
+    draw_text(72, 140, "把一个能自己启动的 Lyra 写进硬盘，之后不再需要这张光盘",
               C_DIM, &g_font_body);
 
     /* four-step indicator */
@@ -358,7 +358,7 @@ static void draw_done(void) {
     draw_text(mid - text_width(t, HEADF) / 2, cy + 154, t, C_TEXT, HEADF);
 
     char line[220];
-    snprintf(line, sizeof line, "Lweios 已经写入 %s，可以直接从这块磁盘启动。", g_dev);
+    snprintf(line, sizeof line, "Lyra 已经写入 %s，可以直接从这块磁盘启动。", g_dev);
     draw_text(mid - text_width(line, &g_font_body) / 2, cy + 204, line, C_TEXT, &g_font_body);
 
     const char *l2 = "在虚拟机里把这块盘设为第一启动项，或者直接拔掉光盘。";
@@ -488,7 +488,7 @@ static int run_mke2fs(void) {
     if (pid == 0) {
         int fd = open("/tmp/mkfs.log", O_WRONLY | O_CREAT | O_TRUNC, 0644);
         if (fd >= 0) { dup2(fd, 1); dup2(fd, 2); close(fd); }
-        execl("/bin/busybox", "busybox", "mke2fs", "-F", "-L", "Lweios", g_part, NULL);
+        execl("/bin/busybox", "busybox", "mke2fs", "-F", "-L", "Lyra", g_part, NULL);
         _exit(127);
     }
     int st = 0;
@@ -554,10 +554,10 @@ static int build_components(void) {
         "cp /media/repo/index /tmp/croot/repo/index || exit 1; ");
     if (g_ui.mode != 2 && MODE_LIST[g_ui.mode][0]) {
         n += snprintf(cmd + n, sizeof cmd - n,
-            "mkdir -p /tmp/croot/var/lib/lwepkg/installed; "
+            "mkdir -p /tmp/croot/var/lib/lyrapkg/installed; "
             "for c in %s; do tar xzf /media/repo/pkgs/$c-*.tar.gz -C /tmp/croot || exit 1; "
-            "tar tzf /media/repo/pkgs/$c-*.tar.gz > /tmp/croot/var/lib/lwepkg/installed/$c.files; "
-            ": > /tmp/croot/var/lib/lwepkg/installed/$c; done; "
+            "tar tzf /media/repo/pkgs/$c-*.tar.gz > /tmp/croot/var/lib/lyrapkg/installed/$c.files; "
+            ": > /tmp/croot/var/lib/lyrapkg/installed/$c; done; "
             "mkdir -p /tmp/croot/repo/pkgs && cp /media/repo/pkgs/*.tar.gz /tmp/croot/repo/pkgs/; ",
             MODE_LIST[g_ui.mode]);
     }
@@ -651,7 +651,7 @@ static int install(const char *src_dir) {
         "set timeout=1\n"
         "set timeout_style=hidden\n"
         "set default=0\n"
-        "menuentry \"Lweios 0.1\" {\n"
+        "menuentry \"Lyra 0.1\" {\n"
         "    insmod all_video\n"
         "    set gfxmode=1024x768x32\n"
         "    set gfxpayload=1024x768x32\n"

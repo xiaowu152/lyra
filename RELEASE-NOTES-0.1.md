@@ -1,4 +1,4 @@
-# Lweios 0.1
+# Lyra 0.1
 
 第一个公开版本。一个能启动、能装、能用的 Linux 桌面实验。
 
@@ -9,9 +9,9 @@
 
 | 镜像 | 内核 | 大小 | 适合 |
 |---|---|---|---|
-| `lweios-0.1-latest.iso` | Linux 7.3.4-arch1-1 | 24.0 MB | 上游最新内核 |
-| `lweios-0.1-stable.iso` | Linux 6.18.63-2-lts | 23.2 MB | LTS，只收修复 |
-| `lweios-0.1-minimal.iso` | Linux 6.18.63（自建 tinyconfig） | 7.7 MB | 最小，自带组件仓库 |
+| `lyra-0.1-latest.iso` | Linux 7.3.4-arch1-1 | 24.0 MB | 上游最新内核 |
+| `lyra-0.1-stable.iso` | Linux 6.18.63-2-lts | 23.2 MB | LTS，只收修复 |
+| `lyra-0.1-minimal.iso` | Linux 6.18.63（自建 tinyconfig） | 7.7 MB | 最小，自带组件仓库 |
 
 校验和见 `SHA256SUMS`，用 `sha256sum -c SHA256SUMS` 验证。
 
@@ -31,7 +31,7 @@
 ## 怎么试
 
 ```bash
-qemu-system-x86_64 -cdrom lweios-0.1-latest.iso -m 512 -vga std \
+qemu-system-x86_64 -cdrom lyra-0.1-latest.iso -m 512 -vga std \
   -netdev user,id=n0 -device e1000,netdev=n0
 ```
 
@@ -39,7 +39,7 @@ qemu-system-x86_64 -cdrom lweios-0.1-latest.iso -m 512 -vga std \
 想装到虚拟硬盘，加一块盘：
 
 ```bash
-qemu-system-x86_64 -cdrom lweios-0.1-latest.iso -m 512 -vga std \
+qemu-system-x86_64 -cdrom lyra-0.1-latest.iso -m 512 -vga std \
   -drive file=disk.img,format=raw,if=ide
 ```
 
@@ -58,6 +58,6 @@ qemu-system-x86_64 -cdrom lweios-0.1-latest.iso -m 512 -vga std \
 
 ## 许可
 
-Lweios 自己的代码是 MIT。ISO 里打包的 Linux 内核（GPL-2.0）、BusyBox（GPL-2.0）、
+Lyra 自己的代码是 MIT。ISO 里打包的 Linux 内核（GPL-2.0）、BusyBox（GPL-2.0）、
 GRUB（GPL-3.0）、mbedTLS（Apache-2.0）以及五个组件各有各的许可证，
 版本与源码地址列在 `THIRD-PARTY.md`。

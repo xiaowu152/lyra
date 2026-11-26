@@ -1,5 +1,5 @@
 /*
- * https - the smallest useful HTTPS client for Lweios.
+ * https - the smallest useful HTTPS client for Lyra.
  *
  * busybox 1.36's wget speaks TLS 1.2 only and its ECDHE/X25519 path does not
  * survive a handshake with current servers (the peer answers alert 20,
@@ -209,7 +209,7 @@ int main(int argc, char **argv)
     net.fd = fd;
 
     if ((ret = mbedtls_ctr_drbg_seed(&drbg, mbedtls_entropy_func, &entropy,
-                                     (const unsigned char *)"lweios", 6)) != 0)
+                                     (const unsigned char *)"lyra", 4)) != 0)
         goto fail;
     if ((ret = mbedtls_ssl_config_defaults(&conf, MBEDTLS_SSL_IS_CLIENT,
                                            MBEDTLS_SSL_TRANSPORT_STREAM,
@@ -232,7 +232,7 @@ int main(int argc, char **argv)
     char req[1400];
     int rl = snprintf(req, sizeof req,
                       "GET %s HTTP/1.1\r\nHost: %s\r\n"
-                      "User-Agent: Lweios/0.1\r\nAccept: */*\r\n"
+                      "User-Agent: Lyra/0.1\r\nAccept: */*\r\n"
                       "Connection: close\r\n\r\n", path, host);
     if ((ret = mbedtls_ssl_write(&ssl, (unsigned char *)req, rl)) < 0) goto fail;
 
