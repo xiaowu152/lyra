@@ -290,7 +290,7 @@ static void draw_login(const BootInfo *bi) {
     text_c(g_fy + 60, "密码可留空 · 按回车进入系统", mixc(C_DIM, C_BG, 0.22f), &g_font_body);
 
     char foot[96];
-    snprintf(foot, sizeof foot, "Lweios 1.1 · %s", bi->branch);
+    snprintf(foot, sizeof foot, "Lweios 0.1 · %s", bi->branch);
     draw_text(34, H - 34, foot, C_DIM, &g_font_small);
 
     time_t now = time(NULL);

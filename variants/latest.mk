@@ -1,7 +1,7 @@
 # latest - the newest upstream kernel Arch ships, taken as-is.
 VARIANT_BRANCH  := latest
 VARIANT_LABEL   := 最新
-VARIANT_TITLE   := Lweios 1.1 (latest)
+VARIANT_TITLE   := Lweios 0.1 (latest)
 KERNEL_IMAGE    := vendor/latest/vmlinuz
 KERNEL_MODULE   := vendor/latest/e1000.ko
 DISK_MODULE     := vendor/latest/ata_piix.ko

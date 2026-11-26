@@ -232,7 +232,7 @@ int main(int argc, char **argv)
     char req[1400];
     int rl = snprintf(req, sizeof req,
                       "GET %s HTTP/1.1\r\nHost: %s\r\n"
-                      "User-Agent: Lweios/1.1\r\nAccept: */*\r\n"
+                      "User-Agent: Lweios/0.1\r\nAccept: */*\r\n"
                       "Connection: close\r\n\r\n", path, host);
     if ((ret = mbedtls_ssl_write(&ssl, (unsigned char *)req, rl)) < 0) goto fail;
 

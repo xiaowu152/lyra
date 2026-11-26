@@ -85,7 +85,7 @@ EOS
 fi
 
 cat > rootfs/etc/issue <<EOF
-Lweios 1.1 ($BRANCH)  ·  $FLAVOR  ·  输入 uname -a 看看内核
+Lweios 0.1 ($BRANCH)  ·  $FLAVOR  ·  输入 uname -a 看看内核
 EOF
 
 printf 'nameserver 10.0.2.3\n' > rootfs/etc/resolv.conf

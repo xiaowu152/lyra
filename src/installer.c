@@ -651,7 +651,7 @@ static int install(const char *src_dir) {
         "set timeout=1\n"
         "set timeout_style=hidden\n"
         "set default=0\n"
-        "menuentry \"Lweios 1.1\" {\n"
+        "menuentry \"Lweios 0.1\" {\n"
         "    insmod all_video\n"
         "    set gfxmode=1024x768x32\n"
         "    set gfxpayload=1024x768x32\n"
