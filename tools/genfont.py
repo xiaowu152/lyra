@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate 4-bit anti-aliased glyph atlases for weios.
+"""Generate 4-bit anti-aliased glyph atlases for Lyra.
 
 Each pixel stores a 0..15 coverage value, two pixels per byte.  The kernel
 blends glyphs against whatever is already in the framebuffer, so text stops
@@ -169,7 +169,7 @@ def preview(tables):
             x += adv
 
     img = Image.new("RGB", (1024, 470), (255, 255, 255))
-    draw(img, 32, 24, "weios 微型操作系统 · TLS 1.3 / AES-128-GCM", body, (42, 52, 68))
+    draw(img, 32, 24, "Lyra 微型操作系统 · TLS 1.3 / AES-128-GCM", body, (42, 52, 68))
     draw(img, 32, 66, "这个浏览器能做什么", head, (18, 26, 42))
     draw(img, 32, 112, "example.com 与 www.qq.com 都能打开，链接蓝色下划线。", body, (42, 52, 68))
     draw(img, 32, 152, "验证服务器证书链，核对主机名与有效期", body, (42, 52, 68))
