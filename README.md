@@ -204,6 +204,10 @@ git checkout minimal   && make iso     # -> lweios-minimal.iso
 make VARIANT=minimal iso
 ```
 
+三个分支的 `src/` 完全一致，`git diff latest stable` 只有 `Makefile` 里
+`VARIANT ?=` 那一行。ISO 里嵌着构建时间，所以自己构建出来的镜像和发布的
+SHA256 不会相同——内容是一样的，只有时间戳不同。
+
 首次构建需要准备内核（`vendor/` 不进 git）：
 
 ```bash
