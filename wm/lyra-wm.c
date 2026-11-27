@@ -14,6 +14,7 @@
 #include <X11/Xatom.h>
 #include <X11/cursorfont.h>
 #include <X11/keysym.h>
+#include <X11/extensions/shape.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -40,6 +41,7 @@
 
 #define TITLE_H  30
 #define BORDER   1
+#define RADIUS   14
 
 typedef struct {
     u32 *px;
@@ -67,6 +69,7 @@ static int nwins;
 static Window focused;
 static Atom wm_delete, wm_protocols, wm_state;
 static int dock_dx, dock_dy, dock_dw, dock_dh;
+static int have_shape;
 
 /* ---------------------------------------------------------------- */
 /* canvas: the framebuffer, redirected                             */
@@ -238,6 +241,36 @@ static void close_win(Win *w) {
     XKillClient(dpy, w->client);
 }
 
+/* X top-level windows are rectangles; that is the protocol, not a
+   choice.  A 1-bit shape mask is the way out: the corners outside the
+   arc are simply never drawn, so the wallpaper shows through and the
+   window has the same 12 px corners as the dock. */
+static void apply_shape(Win *w) {
+    if (!have_shape) return;
+    int W = w->w + 2 * BORDER;
+    int H = w->h + TITLE_H + 2 * BORDER;
+    if (W < 8 || H < 8) return;
+    int r = RADIUS;
+    if (2 * r > W) r = W / 2;
+    if (2 * r > H) r = H / 2;
+
+    Pixmap mask = XCreatePixmap(dpy, w->frame, (unsigned)W, (unsigned)H, 1);
+    GC mg = XCreateGC(dpy, mask, 0, NULL);
+    XSetForeground(dpy, mg, 0);
+    XFillRectangle(dpy, mask, mg, 0, 0, (unsigned)W, (unsigned)H);
+    XSetForeground(dpy, mg, 1);
+    XFillRectangle(dpy, mask, mg, r, 0, (unsigned)(W - 2 * r), (unsigned)H);
+    XFillRectangle(dpy, mask, mg, 0, r, (unsigned)W, (unsigned)(H - 2 * r));
+    XFillArc(dpy, mask, mg, 0, 0, (unsigned)(2 * r), (unsigned)(2 * r), 90 * 64, 90 * 64);
+    XFillArc(dpy, mask, mg, W - 2 * r, 0, (unsigned)(2 * r), (unsigned)(2 * r), 0, 90 * 64);
+    XFillArc(dpy, mask, mg, W - 2 * r, H - 2 * r, (unsigned)(2 * r), (unsigned)(2 * r), 270 * 64, 90 * 64);
+    XFillArc(dpy, mask, mg, 0, H - 2 * r, (unsigned)(2 * r), (unsigned)(2 * r), 180 * 64, 90 * 64);
+
+    XShapeCombineMask(dpy, w->frame, ShapeBounding, 0, 0, mask, ShapeSet);
+    XFreePixmap(dpy, mask);
+    XFreeGC(dpy, mg);
+}
+
 static void place(Win *w, int x, int y) {
     w->x = x; w->y = y;
     XMoveWindow(dpy, w->frame, x, y);
@@ -246,9 +279,10 @@ static void place(Win *w, int x, int y) {
 static void resize(Win *w, int cw, int ch) {
     w->w = cw; w->h = ch;
     XMoveResizeWindow(dpy, w->frame, w->x, w->y,
-                      (unsigned)(cw + 2 * BORDER), (unsigned)(ch + TITLE_H + BORDER));
-    XMoveResizeWindow(dpy, w->title, BORDER, 0, (unsigned)cw, TITLE_H);
-    XMoveResizeWindow(dpy, w->client, BORDER, TITLE_H, (unsigned)cw, (unsigned)ch);
+                      (unsigned)(cw + 2 * BORDER), (unsigned)(ch + TITLE_H + 2 * BORDER));
+    XMoveResizeWindow(dpy, w->title, BORDER, BORDER, (unsigned)cw, TITLE_H);
+    XMoveResizeWindow(dpy, w->client, BORDER, BORDER + TITLE_H, (unsigned)cw, (unsigned)ch);
+    apply_shape(w);
     draw_title(w, w->client == focused);
 }
 
@@ -340,9 +374,9 @@ static Win *manage(Window c, int x, int y, int w, int h) {
     n->x = x; n->y = y; n->w = w; n->h = h;
 
     n->frame = XCreateSimpleWindow(dpy, root, x, y,
-                                   (unsigned)(w + 2 * BORDER), (unsigned)(h + TITLE_H + BORDER),
-                                   0, C_LINEC, C_BGC);
-    n->title = XCreateSimpleWindow(dpy, n->frame, BORDER, 0, (unsigned)w, TITLE_H,
+                                   (unsigned)(w + 2 * BORDER), (unsigned)(h + TITLE_H + 2 * BORDER),
+                                   0, C_LINEC, C_LINEC);
+    n->title = XCreateSimpleWindow(dpy, n->frame, BORDER, BORDER, (unsigned)w, TITLE_H,
                                    0, 0, C_TITLE);
 
     XSelectInput(dpy, n->title,
@@ -352,7 +386,8 @@ static Win *manage(Window c, int x, int y, int w, int h) {
 
     set_name(n);
     XAddToSaveSet(dpy, c);
-    XReparentWindow(dpy, c, n->frame, BORDER, TITLE_H);
+    XReparentWindow(dpy, c, n->frame, BORDER, BORDER + TITLE_H);
+    apply_shape(n);
 
     XMapWindow(dpy, n->title);
     XMapWindow(dpy, n->frame);
@@ -444,6 +479,9 @@ int main(void) {
     sh = DisplayHeight(dpy, scr);
     depth = DefaultDepth(dpy, scr);
     XSetErrorHandler(on_xerror);
+
+    int shape_ev, shape_err;
+    have_shape = XShapeQueryExtension(dpy, &shape_ev, &shape_err);
 
     wm_protocols = XInternAtom(dpy, "WM_PROTOCOLS", False);
     wm_delete = XInternAtom(dpy, "WM_DELETE_WINDOW", False);

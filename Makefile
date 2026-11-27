@@ -55,7 +55,7 @@ WM_SRC := wm/lyra-wm.c src/fb.c src/font.c src/icons.c src/icons_data.c src/font
 
 $(BUILD)/lyra-wm: $(WM_SRC) $(HDR)
 	@mkdir -p $(BUILD)
-	$(CC) -O2 -Wall -Wextra -Wno-unused-parameter -Isrc -o $@ $(WM_SRC) -lX11
+	$(CC) -O2 -Wall -Wextra -Wno-unused-parameter -Isrc -o $@ $(WM_SRC) -lX11 -lXext
 	strip $@
 
 wm: $(BUILD)/lyra-wm
