@@ -47,6 +47,19 @@ $(BUILD)/https: src/https.c
 	@mkdir -p $(BUILD)
 	$(CC) -Os -static -o $@ src/https.c -lmbedtls -lmbedx509 -lmbedcrypto
 
+# The window manager is the one binary here that is not static.  Its job is
+# to speak the X protocol, so it links libX11 and, through it, glibc.  The
+# hand-drawn side of the system stays static and libc-free on purpose; only
+# the process that has to talk to X pays for a libc.
+WM_SRC := wm/lyra-wm.c src/fb.c src/font.c src/icons.c src/icons_data.c src/font_data.c
+
+$(BUILD)/lyra-wm: $(WM_SRC) $(HDR)
+	@mkdir -p $(BUILD)
+	$(CC) -O2 -Wall -Wextra -Wno-unused-parameter -Isrc -o $@ $(WM_SRC) -lX11
+	strip $@
+
+wm: $(BUILD)/lyra-wm
+
 iso: $(BUILD)/init $(BUILD)/https
 	@VARIANT=$(VARIANT) bash tools/build.sh
 
@@ -63,4 +76,4 @@ clean:
 distclean: clean
 	rm -rf build/font_lean
 
-.PHONY: all iso run clean distclean
+.PHONY: all iso run wm clean distclean
