@@ -50,6 +50,9 @@ typedef struct {
 typedef struct {
     Window frame, title, client;
     int x, y, w, h;
+    int minimized;
+    int maxed;
+    int ox, oy, ow, oh;     /* geometry the green button goes back to */
     char name[128];
 } Win;
 
@@ -99,7 +102,7 @@ static void draw_desk(void) {
 
     /* the mark is gone from the wallpaper: a wordmark is enough */
     draw_text(86, 78, "Lyra", C_TEXTC, &g_font_brand);
-    draw_text(88, 146, "X11 会话 · 点击下方图标启动 · F2 新终端", C_DIMC, &g_font_body);
+    draw_text(88, 146, "X11 会话 · 点图标启动 · F2 终端 · F3 恢复", C_DIMC, &g_font_body);
 
     time_t now = time(NULL);
     struct tm *tm = localtime(&now);
@@ -109,7 +112,12 @@ static void draw_desk(void) {
     draw_text(sw - 34 - tw, 82, clock, C_DIMC, &g_font_body);
 
     char st[64];
-    snprintf(st, sizeof st, "%d 个窗口", nwins);
+    int nmin = 0;
+    for (int i = 0; i < nwins; i++) nmin += wins[i].minimized;
+    if (nmin)
+        snprintf(st, sizeof st, "%d 个窗口 · %d 最小化", nwins, nmin);
+    else
+        snprintf(st, sizeof st, "%d 个窗口", nwins);
     int swd = text_width(st, &g_font_body);
     draw_text(sw - 34 - swd, 104, st, C_DIMC, &g_font_body);
 
@@ -123,7 +131,7 @@ static void draw_desk(void) {
 
     u32 cols[5] = { 0x3a78dc, 0x3ab48c, 0x8c6edc, 0xdc9646, 0x5a647d };
     static const int glyph[5] = { ICON_GLOBE, ICON_TERM, ICON_FOLDER,
-                                  ICON_WIFI, ICON_GEAR };
+                                  ICON_WIFI, ICON_MIN };
     for (int i = 0; i < 5; i++) {
         int ix = dock_dx + 22 + i * 64;
         fill_round_alpha(ix + 1, dock_dy + 13, 40, 40, 12, 0x000000, 90);
@@ -133,25 +141,33 @@ static void draw_desk(void) {
     }
 }
 
+/* The three lights go grey when the window is not focused - the same
+   thing every desktop does, and the only honest way to say "typing will
+   not land here". */
+static u32 lit(u32 c, int active) {
+    return active ? c : 0x3a4460u;
+}
+
 static void draw_title(Win *w, int active) {
     canvas_begin(&bar);
     fill_rect(0, 0, w->w, TITLE_H, C_TITLE);
     fill_rect(0, TITLE_H - 1, w->w, 1, C_LINEC);
 
     if (active) fill_rect(0, 0, w->w, 2, C_ACC);
-    fill_circle(14, TITLE_H / 2, 3, active ? C_ACC : 0x4a5674);
 
-    draw_text_clip(26, (TITLE_H - g_font_small.h) / 2, w->name, C_TEXTC,
-                   &g_font_small, 26, w->w - 46);
-
-    int cx = w->w - 22, cy = TITLE_H / 2;
-    for (int i = -4; i <= 4; i++) {
-        int a = active ? 210 : 130;
-        blend_px(cx + i, cy + i, 0xd6dff0, a);
-        blend_px(cx + i + 1, cy + i, 0xd6dff0, a / 2);
-        blend_px(cx + i, cy - i, 0xd6dff0, a);
-        blend_px(cx + i + 1, cy - i, 0xd6dff0, a / 2);
+    int cy = TITLE_H / 2;
+    fill_circle(14, cy, 5, lit(0xff5f57, active));
+    fill_circle(28, cy, 5, lit(0xfebc2e, active));
+    fill_circle(42, cy, 5, lit(0x28c840, active));
+    if (active) {
+        blend_px(13, cy - 2, 0xffffff, 80);
+        blend_px(27, cy - 2, 0xffffff, 80);
+        blend_px(41, cy - 2, 0xffffff, 80);
     }
+
+    int room = w->w - 70;
+    draw_text_clip(56, (TITLE_H - g_font_small.h) / 2, w->name, C_TEXTC,
+                   &g_font_small, 56, room > 20 ? room : 20);
 
     XPutImage(dpy, w->title, gc, bar.img, 0, 0, 0, 0,
               (unsigned)w->w, TITLE_H);
@@ -171,7 +187,8 @@ static void desk_publish(void) {
 
 static Win *find(Window c) {
     for (int i = 0; i < nwins; i++)
-        if (wins[i].client == c || wins[i].frame == c) return &wins[i];
+        if (wins[i].client == c || wins[i].frame == c || wins[i].title == c)
+            return &wins[i];
     return NULL;
 }
 
@@ -235,6 +252,70 @@ static void resize(Win *w, int cw, int ch) {
     draw_title(w, w->client == focused);
 }
 
+static void raise_win(Win *w);
+
+/* After a window leaves, someone has to hold the keyboard.  The
+   topmost window still on screen is the one a person would click. */
+static void focus_top(void) {
+    Window r, p, *kids = NULL;
+    unsigned n = 0;
+    if (XQueryTree(dpy, root, &r, &p, &kids, &n)) {
+        for (int i = (int)n - 1; i >= 0; i--) {
+            Win *w = find(kids[i]);
+            if (w && !w->minimized) { XFree(kids); focus(w); return; }
+        }
+        XFree(kids);
+    }
+    focused = 0;
+    for (int i = 0; i < nwins; i++) draw_title(&wins[i], 0);
+}
+
+/* Yellow: the window leaves the screen but stays in wins[], so the
+   dock and F3 can bring it back.  Hiding is a state of the frame, not
+   the death of the client. */
+static void minimize(Win *w) {
+    if (w->minimized) return;
+    w->minimized = 1;
+    XUnmapWindow(dpy, w->frame);
+    if (focused == w->client) {
+        focused = 0;
+        focus_top();
+    }
+    draw_desk();
+    desk_publish();
+}
+
+static void restore(Win *w) {
+    if (!w->minimized) return;
+    w->minimized = 0;
+    XMapWindow(dpy, w->frame);
+    raise_win(w);
+    draw_desk();
+    desk_publish();
+}
+
+static void restore_last(void) {
+    for (int i = nwins - 1; i >= 0; i--)
+        if (wins[i].minimized) { restore(&wins[i]); return; }
+}
+
+/* Green: fill everything above the dock.  The dock stays visible, or
+   the window would have no way back to the other applications. */
+static void maximize(Win *w) {
+    if (!w->maxed) {
+        w->ox = w->x; w->oy = w->y; w->ow = w->w; w->oh = w->h;
+        w->maxed = 1;
+        resize(w, sw - 12, sh - 126);
+        place(w, 6, 6);
+    } else {
+        w->maxed = 0;
+        resize(w, w->ow, w->oh);
+        place(w, w->ox, w->oy);
+    }
+    draw_title(w, w->client == focused);
+}
+
+
 /* Two identical xterms land on top of each other; a desktop should not
    hide a window the moment it opens.  Nudge until the corner is free. */
 static void avoid_stack(int *x, int *y) {
@@ -280,7 +361,9 @@ static Win *manage(Window c, int x, int y, int w, int h) {
     XSetInputFocus(dpy, c, RevertToPointerRoot, CurrentTime);
     focused = c;
 
-    draw_title(n, 1);
+    /* the window that was focused a moment ago has to lose its colours */
+    for (int i = 0; i < nwins; i++)
+        draw_title(&wins[i], wins[i].client == focused);
     draw_desk();
     desk_publish();
     return n;
@@ -333,6 +416,7 @@ static void dock_click(int x, int y) {
     case 0: spawn(eyes); break;
     case 1: spawn(term); break;
     case 2: spawn(ls);   break;
+    case 4: restore_last(); break;   /* the last dock slot is the way back */
     default: break;
     }
 }
@@ -371,9 +455,12 @@ int main(void) {
 
     gc = XCreateGC(dpy, root, 0, NULL);
 
-    /* F2 is the launcher hotkey: the dock is a rectangle, and so is this. */
-    KeyCode f2 = XKeysymToKeycode(dpy, XK_F2);
-    XGrabKey(dpy, f2, AnyModifier, root, True, GrabModeAsync, GrabModeAsync);
+    /* F2 is the launcher hotkey: the dock is a rectangle, and so is this.
+       F3 is the way back from the yellow button. */
+    XGrabKey(dpy, XKeysymToKeycode(dpy, XK_F2), AnyModifier, root,
+             True, GrabModeAsync, GrabModeAsync);
+    XGrabKey(dpy, XKeysymToKeycode(dpy, XK_F3), AnyModifier, root,
+             True, GrabModeAsync, GrabModeAsync);
     cur = XCreateFontCursor(dpy, XC_left_ptr);
     XDefineCursor(dpy, root, cur);
 
@@ -411,7 +498,16 @@ int main(void) {
                 break;
             }
             Win *w = find(ev.xmaprequest.window);
-            if (w) { XMapWindow(dpy, w->frame); break; }
+            if (w) {
+                if (w->minimized) {
+                    w->minimized = 0;
+                    draw_desk();
+                    desk_publish();
+                }
+                XMapWindow(dpy, w->frame);
+                raise_win(w);
+                break;
+            }
             int x = wa.x, y = wa.y;
             if (x <= 0 || y <= 0) {
                 x = 120 + nwins * 28;
@@ -481,7 +577,11 @@ int main(void) {
             raise_win(w);
             if (ev.xbutton.window != w->title) break;
 
-            if (ev.xbutton.x >= w->w - 40) { close_win(w); break; }
+            /* left to right: close, minimize, maximize */
+            int bx = ev.xbutton.x;
+            if (bx < 21)      { close_win(w); break; }
+            else if (bx < 35) { minimize(w);  break; }
+            else if (bx < 49) { maximize(w);  break; }
 
             /* drag */
             XGrabPointer(dpy, w->title, False,
@@ -503,8 +603,11 @@ int main(void) {
         }
 
         case KeyPress: {
-            if (ev.xkey.keycode == XKeysymToKeycode(dpy, XK_F2))
+            KeyCode k = ev.xkey.keycode;
+            if (k == XKeysymToKeycode(dpy, XK_F2))
                 dock_click(dock_dx + 22 + 64 + 20, dock_dy + 31);
+            else if (k == XKeysymToKeycode(dpy, XK_F3))
+                restore_last();
             break;
         }
 
