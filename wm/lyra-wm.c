@@ -705,23 +705,25 @@ static Win *manage(Window c, int x, int y, int w, int h) {
 
     XMapWindow(dpy, n->title);
     XMapWindow(dpy, n->frame);
-    XMapWindow(dpy, c);
-
-    XSetInputFocus(dpy, c, RevertToPointerRoot, CurrentTime);
-    focused = c;
+    /* While it grows, the frame is a card and nothing else.  A client that
+       is already drawing would be cropped to a keyhole and look like
+       shredded text; the content arrives when the window has its size. */
+    if (!opening) XMapWindow(dpy, c);
 
     for (int i = 0; i < DOCK_N; i++) hop_on[i] = 0;
 
     if (trace) fprintf(stderr, "[wm] map %dx%d at %d,%d\n", w, h, x, y);
 
     if (opening) {
-        /* no title repaint until the end: at icon size there is no room
-           for three lights and a name */
         tween_rect(n, ox, oy, ow, oh,
                    x, y, w + 2 * BORDER, h + TITLE_H + 2 * BORDER, 260, 0);
+        XMapWindow(dpy, c);
     } else {
         resize(n, w, h);
     }
+
+    XSetInputFocus(dpy, c, RevertToPointerRoot, CurrentTime);
+    focused = c;
 
     /* the window that was focused a moment ago has to lose its colours */
     for (int i = 0; i < nwins; i++)
