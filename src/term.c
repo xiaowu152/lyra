@@ -14,33 +14,61 @@
 #include <sys/ioctl.h>
 #include <linux/input-event-codes.h>
 
-static void put_ch(Term *t, unsigned char c) {
+static void scroll_up(Term *t) {
+    memmove(t->ch[0], t->ch[1], (size_t)(t->rows - 1) * TERM_MAX_COLS * sizeof(u32));
+    for (int x = 0; x < TERM_MAX_COLS; x++) t->ch[t->rows - 1][x] = ' ';
+}
+
+/* Which code points take two cells.  A compact version of wcwidth: the
+   East Asian wide and fullwidth blocks, which is exactly what the GB2312
+   repertoire uses. */
+static int cp_width(u32 c) {
+    if (c < 0x1100) return 1;
+    if (c >= 0x1100 && c <= 0x115F) return 2;
+    if (c >= 0x2E80 && c <= 0xA4CF) return 2;
+    if (c >= 0xAC00 && c <= 0xD7A3) return 2;
+    if (c >= 0xF900 && c <= 0xFAFF) return 2;
+    if (c >= 0xFE30 && c <= 0xFE4F) return 2;
+    if (c >= 0xFF00 && c <= 0xFF60) return 2;
+    if (c >= 0xFFE0 && c <= 0xFFE6) return 2;
+    return 1;
+}
+
+static void put_ch(Term *t, u32 c) {
     if (c == '\n') {
         t->cx = 0;
-        if (++t->cy >= t->rows) {
-            memmove(t->ch[0], t->ch[1], (size_t)(t->rows - 1) * TERM_MAX_COLS);
-            memset(t->ch[t->rows - 1], ' ', TERM_MAX_COLS);
-            t->cy = t->rows - 1;
-        }
+        if (++t->cy >= t->rows) { scroll_up(t); t->cy = t->rows - 1; }
         return;
     }
     if (c == '\r') { t->cx = 0; return; }
-    if (c == '\b') { if (t->cx > 0) t->cx--; return; }
+    if (c == '\b') {
+        if (t->cx > 0) {
+            t->cx--;
+            /* a wide glyph owns the cell that follows it */
+            if (t->ch[t->cy][t->cx] == TERM_CONT && t->cx > 0) t->cx--;
+        }
+        return;
+    }
     if (c == '\t') {
         int nx = (t->cx / 8 + 1) * 8;
         while (t->cx < nx && t->cx < t->cols) { t->ch[t->cy][t->cx] = ' '; t->cx++; }
         return;
     }
     if (c < 32 || c == 127) return;
-    if (c >= 128) c = '?';
-    t->ch[t->cy][t->cx] = c;
-    if (++t->cx >= t->cols) {
+
+    int w = cp_width(c);
+    if (t->cx + w > t->cols) {
+        /* a hanzi that does not fit in the last column moves to the next
+           line whole, the way every terminal does it */
         t->cx = 0;
-        if (++t->cy >= t->rows) {
-            memmove(t->ch[0], t->ch[1], (size_t)(t->rows - 1) * TERM_MAX_COLS);
-            memset(t->ch[t->rows - 1], ' ', TERM_MAX_COLS);
-            t->cy = t->rows - 1;
-        }
+        if (++t->cy >= t->rows) { scroll_up(t); t->cy = t->rows - 1; }
+    }
+    t->ch[t->cy][t->cx] = c;
+    if (w == 2) t->ch[t->cy][t->cx + 1] = TERM_CONT;
+    t->cx += w;
+    if (t->cx >= t->cols) {
+        t->cx = 0;
+        if (++t->cy >= t->rows) { scroll_up(t); t->cy = t->rows - 1; }
     }
 }
 
@@ -52,7 +80,8 @@ void term_init(Term *t, int cols, int rows) {
     t->rows = rows;
     t->master = -1;
     t->dirty = 1;
-    for (int r = 0; r < rows; r++) memset(t->ch[r], ' ', TERM_MAX_COLS);
+    for (int r = 0; r < rows; r++)
+        for (int x = 0; x < TERM_MAX_COLS; x++) t->ch[r][x] = ' ';
 }
 
 int term_start_shell(Term *t) {
@@ -87,10 +116,28 @@ int term_start_shell(Term *t) {
 
 void term_feed(Term *t, const char *buf, int n) {
     for (int i = 0; i < n; i++) {
-        unsigned char c = (unsigned char)buf[i];
+        u32 c = (unsigned char)buf[i];
         if (t->esc == 0) {
             if (c == 0x1b) { t->esc = 1; continue; }
-            put_ch(t, c);
+            if (c < 0x80) {
+                put_ch(t, c);
+            } else if (t->u_need) {
+                if ((c & 0xC0) == 0x80) {
+                    t->u_acc = (t->u_acc << 6) | (c & 0x3F);
+                    if (--t->u_need == 0) put_ch(t, t->u_acc);
+                } else {
+                    t->u_need = 0;
+                    put_ch(t, '?');
+                }
+            } else if ((c & 0xE0) == 0xC0) {
+                t->u_acc = c & 0x1F; t->u_need = 1;
+            } else if ((c & 0xF0) == 0xE0) {
+                t->u_acc = c & 0x0F; t->u_need = 2;
+            } else if ((c & 0xF8) == 0xF0) {
+                t->u_acc = c & 0x07; t->u_need = 3;
+            } else {
+                put_ch(t, '?');
+            }
         } else if (t->esc == 1) {
             if (c == '[') { t->esc = 2; t->csilen = 0; }
             else t->esc = 0;
@@ -100,7 +147,7 @@ void term_feed(Term *t, const char *buf, int n) {
                     for (int x = t->cx; x < t->cols; x++) t->ch[t->cy][x] = ' ';
                 } else if (c == 'J') {
                     for (int y = 0; y < t->rows; y++)
-                        memset(t->ch[y], ' ', TERM_MAX_COLS);
+                        for (int x = 0; x < TERM_MAX_COLS; x++) t->ch[y][x] = ' ';
                     t->cx = t->cy = 0;
                 } else if (c == 'H' || c == 'f') {
                     t->cx = t->cy = 0;
@@ -167,15 +214,19 @@ int term_pump(Term *t) {
 }
 
 void term_draw(Term *t, int x, int y, int cellw, int cellh, int cursor) {
-    char line[TERM_MAX_COLS + 1];
+    const u32 fg = rgb(205, 214, 235);
     for (int r = 0; r < t->rows; r++) {
         int last = t->cols - 1;
-        while (last >= 0 && t->ch[r][last] == ' ') last--;
-        if (last < 0) continue;
-        for (int i = 0; i <= last; i++)
-            line[i] = t->ch[r][i] ? (char)t->ch[r][i] : ' ';
-        line[last + 1] = 0;
-        draw_text(x, y + r * cellh, line, rgb(205, 214, 235), &g_font_mono);
+        while (last >= 0 && (t->ch[r][last] == ' ' || t->ch[r][last] == 0 ||
+                             t->ch[r][last] == TERM_CONT)) last--;
+        for (int i = 0; i <= last; i++) {
+            u32 c = t->ch[r][i];
+            if (c == ' ' || c == 0 || c == TERM_CONT) continue;
+            if (c < 128)
+                draw_char(x + i * cellw, y + r * cellh, c, fg, &g_font_mono, 0);
+            else
+                draw_char(x + i * cellw, y + r * cellh, c, fg, &g_font_term_cjk, 0);
+        }
     }
     if (cursor) {
         fill_rect(x + t->cx * cellw, y + t->cy * cellh + cellh - 2,

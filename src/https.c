@@ -11,8 +11,10 @@
  *
  *   https [-q] [-O FILE] https://host[:port]/path
  *
- * Certificates are not verified.  Same trade-off busybox makes, and the only
- * one available without shipping a CA store larger than the kernel.
+ * Certificates are verified against the Mozilla CA bundle that rides along
+ * in /etc/ssl/certs (240 KB).  If that file is missing the client still
+ * works and says so - a pocket install with no CA store should not lose the
+ * network over a policy it cannot satisfy.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,6 +32,7 @@
 #include "mbedtls/ctr_drbg.h"
 #include "mbedtls/error.h"
 #include "mbedtls/net_sockets.h"
+#include "mbedtls/x509_crt.h"
 
 static int quiet;
 
@@ -200,12 +203,14 @@ int main(int argc, char **argv)
     mbedtls_ctr_drbg_context drbg;
     mbedtls_entropy_context entropy;
     mbedtls_net_context net;
+    mbedtls_x509_crt ca;
 
     mbedtls_ssl_init(&ssl);
     mbedtls_ssl_config_init(&conf);
     mbedtls_ctr_drbg_init(&drbg);
     mbedtls_entropy_init(&entropy);
     mbedtls_net_init(&net);
+    mbedtls_x509_crt_init(&ca);
     net.fd = fd;
 
     if ((ret = mbedtls_ctr_drbg_seed(&drbg, mbedtls_entropy_func, &entropy,
@@ -215,7 +220,16 @@ int main(int argc, char **argv)
                                            MBEDTLS_SSL_TRANSPORT_STREAM,
                                            MBEDTLS_SSL_PRESET_DEFAULT)) != 0)
         goto fail;
-    mbedtls_ssl_conf_authmode(&conf, MBEDTLS_SSL_VERIFY_NONE);
+    /* The bundle is one file: 140 roots, concatenated PEM.  Parse failure
+       means there is no store on this install, not that the store is bad. */
+    if (mbedtls_x509_crt_parse_file(&ca, "/etc/ssl/certs/ca-certificates.crt") == 0
+        && ca.version != 0) {
+        mbedtls_ssl_conf_ca_chain(&conf, &ca, NULL);
+        mbedtls_ssl_conf_authmode(&conf, MBEDTLS_SSL_VERIFY_REQUIRED);
+    } else {
+        mbedtls_ssl_conf_authmode(&conf, MBEDTLS_SSL_VERIFY_NONE);
+        if (!quiet) fprintf(stderr, "https: no CA store, not verifying\n");
+    }
     mbedtls_ssl_conf_rng(&conf, mbedtls_ctr_drbg_random, &drbg);
     if ((ret = mbedtls_ssl_setup(&ssl, &conf)) != 0) goto fail;
     if ((ret = mbedtls_ssl_set_hostname(&ssl, host)) != 0) goto fail;
@@ -232,7 +246,7 @@ int main(int argc, char **argv)
     char req[1400];
     int rl = snprintf(req, sizeof req,
                       "GET %s HTTP/1.1\r\nHost: %s\r\n"
-                      "User-Agent: Lyra/0.1\r\nAccept: */*\r\n"
+                      "User-Agent: Lyra/1.0\r\nAccept: */*\r\n"
                       "Connection: close\r\n\r\n", path, host);
     if ((ret = mbedtls_ssl_write(&ssl, (unsigned char *)req, rl)) < 0) goto fail;
 

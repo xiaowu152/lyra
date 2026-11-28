@@ -27,9 +27,10 @@ FONT_SRC := src/font_data.c
 endif
 
 SRC     := src/init.c src/boot.c src/installer.c src/store.c src/term.c src/keymap.c \
-           src/fb.c src/mouse.c src/icons.c src/font.c $(FONT_SRC) src/icons_data.c
+           src/fb.c src/mouse.c src/icons.c src/font.c src/sha256.c src/xorgconf.c \
+           $(FONT_SRC) src/font_cjk.c src/icons_data.c
 HDR     := src/types.h src/fb.h src/font.h src/term.h src/icons.h src/boot.h src/keymap.h \
-           src/mouse.h
+           src/mouse.h src/sha256.h src/xorgconf.h src/font_cjk.h
 
 # Each branch gets its own build directory, so switching VARIANT can never
 # reuse a binary compiled with the other font atlas.
@@ -51,7 +52,8 @@ $(BUILD)/https: src/https.c
 # to speak the X protocol, so it links libX11 and, through it, glibc.  The
 # hand-drawn side of the system stays static and libc-free on purpose; only
 # the process that has to talk to X pays for a libc.
-WM_SRC := wm/lyra-wm.c src/fb.c src/font.c src/icons.c src/icons_data.c src/font_data.c
+WM_SRC := wm/lyra-wm.c src/fb.c src/font.c src/icons.c src/icons_data.c src/font_data.c \
+          src/font_cjk.c
 
 $(BUILD)/lyra-wm: $(WM_SRC) $(HDR)
 	@mkdir -p $(BUILD)

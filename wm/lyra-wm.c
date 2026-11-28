@@ -24,6 +24,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <fcntl.h>
 #include <signal.h>
 #include <time.h>
 #include <math.h>
@@ -951,6 +952,11 @@ static void handle(XEvent *ev) {
         } else if (k == XKeysymToKeycode(dpy, XK_F1)) {
             XCloseDisplay(dpy);
             exit(0);
+        } else if (k == XKeysymToKeycode(dpy, XK_F4)) {
+            int f = open("/tmp/wm.install", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+            if (f >= 0) close(f);
+            XCloseDisplay(dpy);
+            exit(0);
         }
         break;
     }
@@ -1003,6 +1009,11 @@ int main(void) {
     /* F1 hands the screen back to init, which puts the framebuffer
        desktop up again.  A session has to have a way out. */
     XGrabKey(dpy, XKeysymToKeycode(dpy, XK_F1), AnyModifier, root,
+             True, GrabModeAsync, GrabModeAsync);
+    /* F4 leaves the session and asks init for the installer: a live disc
+       whose install button is three keystrokes away on another screen may
+       as well not have one. */
+    XGrabKey(dpy, XKeysymToKeycode(dpy, XK_F4), AnyModifier, root,
              True, GrabModeAsync, GrabModeAsync);
     cur = XCreateFontCursor(dpy, XC_left_ptr);
     XDefineCursor(dpy, root, cur);

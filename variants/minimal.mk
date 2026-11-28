@@ -2,12 +2,12 @@
 # this system uses.  No module support, no ACPI, no SMP, lean font atlas.
 VARIANT_BRANCH  := minimal
 VARIANT_LABEL   := 最小
-VARIANT_TITLE   := Lyra 0.1 (minimal)
+VARIANT_TITLE   := Lyra 1.0 (minimal)
 KERNEL_IMAGE    := vendor/minimal/bzImage
 KERNEL_MODULE   :=
 DISK_MODULE     :=
 KERNEL_VERSION  := 6.18.63-minimal
-KERNEL_FLAVOR   := 自建 tinyconfig 内核 6.18.63 · 无模块 · 单核
+KERNEL_FLAVOR   := 自建 tinyconfig 内核 6.18.63 · 无模块 · SMP
 FONT_PROFILE    := lean
 ISO_NAME        := lyra-minimal.iso
 # 1 = carry the X11 layer (Xorg, xterm, the window manager)

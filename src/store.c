@@ -1,10 +1,11 @@
 /* store.c - the component catalogue.
  *
  * The base system stays the base system: nothing here is installed until the
- * user asks for it.  What the page shows is a fixed list of things we have
- * built and tested (the names and the Chinese copy live in this file, so the
- * font atlas always has the glyphs), plus the size and version the repository
- * reports for them.
+ * user asks for it.  The five components we build and test get Chinese copy
+ * compiled in (the font atlas has to contain the glyphs); anything else the
+ * repository happens to carry is listed by the name and the description in
+ * its index, so adding a package to the repository is enough to make it
+ * appear here.  Nothing in this file decides what exists.
  *
  * Enter installs, R removes, U refreshes.  lyrapkg does the actual work; this
  * is only the face.
@@ -40,36 +41,44 @@
 #define C_RED     rgb(226, 112, 104)
 
 typedef struct {
-    const char *name;
-    const char *label;
-    const char *cat;
-    const char *desc;
-} Def;
-
-/* order matters: it is the order on screen */
-static const Def DEFS[] = {
-    { "nano",     "编辑器",  "编辑", "文本编辑器 · 语法高亮 · 快捷键提示" },
-    { "lua",      "Lua",     "开发", "Lua 5.4 解释器 · 写小工具和配置" },
-    { "sqlite",   "数据库",  "开发", "SQLite 命令行 · 单文件数据库" },
-    { "tcc",      "编译器",  "开发", "TCC · 在这台机器上直接编译 C" },
-    { "dropbear", "远程登录", "网络", "SSH 服务端与客户端 · 免装 openssh" },
-};
-#define NDEF ((int)(sizeof DEFS / sizeof DEFS[0]))
-
-typedef struct {
+    char name[24];
+    char label[48];
+    char cat[16];
+    char desc[96];
     char ver[24];
     unsigned long bytes;
     int known;              /* the repository lists it */
-} Meta;
+    int installed;
+} Item;
 
-static Meta meta[NDEF];
-static int  installed[NDEF];
+#define MAX_ITEMS 32
+
+/* order matters: the five we ship first, then whatever the index adds */
+static const Item SEED[] = {
+    { "nano",     "编辑器",  "编辑", "文本编辑器 · 语法高亮 · 快捷键提示", "", 0, 0, 0 },
+    { "lua",      "Lua",     "开发", "Lua 5.4 解释器 · 写小工具和配置", "", 0, 0, 0 },
+    { "sqlite",   "数据库",  "开发", "SQLite 命令行 · 单文件数据库", "", 0, 0, 0 },
+    { "tcc",      "编译器",  "开发", "TCC · 在这台机器上直接编译 C", "", 0, 0, 0 },
+    { "dropbear", "远程登录", "网络", "SSH 服务端与客户端 · 免装 openssh", "", 0, 0, 0 },
+};
+
+static Item item[MAX_ITEMS];
+static int  nitems;
+
 static int  sel, top, status_kind;
 static char status[160];
 
+
+
 /* ------------------------------------------------------------------ */
+static void seed_items(void) {
+    nitems = (int)(sizeof SEED / sizeof SEED[0]);
+    for (int i = 0; i < nitems; i++) item[i] = SEED[i];
+}
+
 static void read_index(void) {
-    memset(meta, 0, sizeof meta);
+    memset(item, 0, sizeof item);
+    seed_items();
     FILE *f = fopen("/var/lib/lyrapkg/index", "r");
     if (!f) return;
     char line[512];
@@ -87,21 +96,32 @@ static void read_index(void) {
             p = bar + 1;
         }
         if (n < 3) continue;
-        for (int i = 0; i < NDEF; i++) {
-            if (strcmp(DEFS[i].name, fields[0])) continue;
-            snprintf(meta[i].ver, sizeof meta[i].ver, "%s", fields[1]);
-            meta[i].bytes = strtoul(fields[2], NULL, 10);
-            meta[i].known = 1;
+        int slot = -1;
+        for (int i = 0; i < nitems; i++)
+            if (!strcmp(item[i].name, fields[0])) { slot = i; break; }
+        if (slot < 0) {
+            if (nitems >= MAX_ITEMS) continue;   /* a page, not a database */
+            slot = nitems++;
+            memset(&item[slot], 0, sizeof item[slot]);
+            snprintf(item[slot].name, sizeof item[slot].name, "%s", fields[0]);
+            snprintf(item[slot].label, sizeof item[slot].label, "%s", fields[0]);
+            if (n > 4) snprintf(item[slot].cat, sizeof item[slot].cat, "%s", fields[4]);
+            if (n > 5) snprintf(item[slot].desc, sizeof item[slot].desc, "%s", fields[5]);
+            if (!item[slot].desc[0])
+                snprintf(item[slot].desc, sizeof item[slot].desc, "来自组件仓库");
         }
+        item[slot].known = 1;
+        snprintf(item[slot].ver, sizeof item[slot].ver, "%s", fields[1]);
+        item[slot].bytes = strtoul(fields[2], NULL, 10);
     }
     fclose(f);
 }
 
 static void scan_installed(void) {
     char p[160];
-    for (int i = 0; i < NDEF; i++) {
-        snprintf(p, sizeof p, "/var/lib/lyrapkg/installed/%s", DEFS[i].name);
-        installed[i] = access(p, F_OK) == 0;
+    for (int i = 0; i < nitems; i++) {
+        snprintf(p, sizeof p, "/var/lib/lyrapkg/installed/%s", item[i].name);
+        item[i].installed = access(p, F_OK) == 0;
     }
 }
 
@@ -153,7 +173,7 @@ static void draw_page(void) {
     if (sel < top) top = sel;
     if (sel >= top + visible) top = sel - visible + 1;
 
-    for (int i = 0; i < visible && top + i < NDEF; i++) {
+    for (int i = 0; i < visible && top + i < nitems; i++) {
         int idx = top + i;
         int y = cy + 48 + i * row;
         int on = (idx == sel);
@@ -162,17 +182,19 @@ static void draw_page(void) {
             fill_round(cx + 16, y + 4, 3, row - 28, 2, C_ACCENT);
         }
         u32 namec = on ? C_TEXT : rgb(206, 216, 234);
-        draw_text(cx + 32, y, DEFS[idx].label, namec, &g_font_body);
-        draw_text(cx + 32, y + 20, DEFS[idx].name, C_DIM, &g_font_small);
-        draw_text(cx + 190, y, DEFS[idx].desc, on ? C_TEXT : C_DIM, &g_font_body);
+        draw_text(cx + 32, y, item[idx].label, namec, &g_font_body);
+        draw_text(cx + 32, y + 20, item[idx].name, C_DIM, &g_font_small);
+        draw_text(cx + 190, y, item[idx].desc, on ? C_TEXT : C_DIM, &g_font_body);
 
         char sz[32];
-        human(meta[idx].bytes, sz, sizeof sz);
-        draw_text(cx + cw - 208, y, meta[idx].known ? sz : "未收录",
-                  meta[idx].known ? C_TEXT : C_AMBER, &g_font_body);
+        human(item[idx].bytes, sz, sizeof sz);
+        draw_text(cx + cw - 208, y, item[idx].known ? sz : "未收录",
+                  item[idx].known ? C_TEXT : C_AMBER, &g_font_body);
 
-        const char *st = installed[idx] ? "已安装" : (meta[idx].known ? "未安装" : "—");
-        u32 stc = installed[idx] ? C_GREEN : (meta[idx].known ? C_DIM : C_AMBER);
+        const char *st = item[idx].installed ? "已安装"
+                       : (item[idx].known ? "未安装" : "—");
+        u32 stc = item[idx].installed ? C_GREEN
+                : (item[idx].known ? C_DIM : C_AMBER);
         draw_text(cx + cw - 96, y, st, stc, &g_font_body);
     }
 
@@ -202,7 +224,7 @@ static int wait_key(int fd, int *val) {
 /* run lyrapkg, echo its last line back into the page while it works */
 static int run_pkg(const char *verb, int idx) {
     char cmd[256];
-    snprintf(cmd, sizeof cmd, "lyrapkg %s %s 2>&1", verb, DEFS[idx].name);
+    snprintf(cmd, sizeof cmd, "lyrapkg %s %s 2>&1", verb, item[idx].name);
     FILE *f = popen(cmd, "r");
     if (!f) {
         snprintf(status, sizeof status, "启动 lyrapkg 失败");
@@ -247,7 +269,7 @@ int store_run(int kbd) {
 
     read_index();
     scan_installed();
-    if (!meta[0].known) {
+    if (!item[0].known) {
         snprintf(status, sizeof status, "正在读取组件目录…");
         draw_page();
         (void)!system("lyrapkg update >/dev/null 2>&1");
@@ -263,8 +285,8 @@ int store_run(int kbd) {
         if (v != 1) continue;
 
         if (k == KEY_ESC) return 0;
-        if (k == KEY_UP)   sel = (sel + NDEF - 1) % NDEF;
-        if (k == KEY_DOWN) sel = (sel + 1) % NDEF;
+        if (k == KEY_UP)   sel = (sel + nitems - 1) % nitems;
+        if (k == KEY_DOWN) sel = (sel + 1) % nitems;
         if (k == KEY_U) {
             snprintf(status, sizeof status, "正在刷新组件目录…");
             draw_page();
@@ -273,11 +295,11 @@ int store_run(int kbd) {
             status[0] = 0;
         }
         if (k == KEY_ENTER) {
-            if (!meta[sel].known) {
-                snprintf(status, sizeof status, "%s 不在仓库里，先按 U 刷新", DEFS[sel].name);
+            if (!item[sel].known) {
+                snprintf(status, sizeof status, "%s 不在仓库里，先按 U 刷新", item[sel].name);
                 status_kind = 2;
-            } else if (installed[sel]) {
-                snprintf(status, sizeof status, "%s 已经装好了", DEFS[sel].name);
+            } else if (item[sel].installed) {
+                snprintf(status, sizeof status, "%s 已经装好了", item[sel].name);
                 status_kind = 1;
             } else {
                 run_pkg("install", sel);
@@ -285,8 +307,8 @@ int store_run(int kbd) {
             }
         }
         if (k == KEY_R) {
-            if (!installed[sel]) {
-                snprintf(status, sizeof status, "%s 本来就没装", DEFS[sel].name);
+            if (!item[sel].installed) {
+                snprintf(status, sizeof status, "%s 本来就没装", item[sel].name);
                 status_kind = 2;
             } else {
                 run_pkg("remove", sel);

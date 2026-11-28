@@ -18,6 +18,7 @@
 #include "fb.h"
 #include "font.h"
 #include "keymap.h"
+#include "sha256.h"
 
 #include <poll.h>
 #include <stdio.h>
@@ -25,6 +26,8 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <linux/input.h>
 
 #define C_BG      rgb(8, 10, 18)
@@ -43,13 +46,6 @@ static u64 now_ms(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (u64)ts.tv_sec * 1000u + (u64)ts.tv_nsec / 1000000u;
-}
-
-static u32 mixc(u32 a, u32 b, float t) {
-    int ar = (a >> g_fb.rpos) & 255, ag = (a >> g_fb.gpos) & 255, ab = (a >> g_fb.bpos) & 255;
-    int br = (b >> g_fb.rpos) & 255, bg = (b >> g_fb.gpos) & 255, bb = (b >> g_fb.bpos) & 255;
-    return rgb(ar + (int)((br - ar) * t), ag + (int)((bg - ag) * t),
-               ab + (int)((bb - ab) * t));
 }
 
 static void text_c(int y, const char *s, u32 c, const Font *f) {
@@ -246,6 +242,14 @@ static void glow(int cx, int cy, int r, u32 c, int strength) {
 
 static int g_fx, g_fy, g_fw, g_fh = 44;
 
+/* The line under the field.  It is the only part of the page that changes
+   without the user typing, so it lives outside draw_login's arguments. */
+static char g_msg[96] = "输入密码 · 回车解锁";
+static u32  g_msgc;
+#define MSG_DIM   rgb(96, 110, 142)
+#define MSG_WARN  rgb(226, 132, 120)
+#define MSG_OK    rgb(86, 196, 154)
+
 static void field_geom(void) {
     int w = g_fb.w / 3;
     if (w > 340) w = 340;
@@ -287,10 +291,10 @@ static void draw_login(const BootInfo *bi) {
     text_c(acy + 138, sub, C_DIM, &g_font_small);
 
     field_geom();
-    text_c(g_fy + 60, "密码可留空 · 按回车进入系统", mixc(C_DIM, C_BG, 0.22f), &g_font_body);
+    text_c(g_fy + 60, g_msg, g_msgc ? g_msgc : MSG_DIM, &g_font_body);
 
     char foot[96];
-    snprintf(foot, sizeof foot, "Lyra 0.1 · %s", bi->branch);
+    snprintf(foot, sizeof foot, "Lyra 1.0 · %s", bi->branch);
     draw_text(34, H - 34, foot, C_DIM, &g_font_small);
 
     time_t now = time(NULL);
@@ -313,11 +317,75 @@ static void clock_text(char *out, int cap) {
     strftime(out, cap, "%H:%M", tm);
 }
 
+/* ------------------------------------------------------------------ */
+/* the password                                                        */
+/* ------------------------------------------------------------------ */
+/* One user, one line, one hash.  There is no account database because
+   there are no accounts: the shell runs as root and the login page is the
+   only door.  The salt is the user name - enough to keep the file from
+   being a rainbow-table lookup, and honest about not being a keyring. */
+#define SHADOW_FILE "/etc/lyra/shadow"
+
+static void hash_pw(const char *pw, char hex[65]) {
+    char buf[64];
+    snprintf(buf, sizeof buf, "lyra:%s", pw);
+    sha256_hex(buf, hex);
+}
+
+static int shadow_read(char hex[65]) {
+    FILE *f = fopen(SHADOW_FILE, "r");
+    if (!f) return 0;
+    char line[160];
+    int ok = 0;
+    if (fgets(line, sizeof line, f)) {
+        char *c = strchr(line, ':');
+        if (c && strlen(c + 1) >= 64) {
+            int good = 1;
+            for (int i = 0; i < 64; i++)
+                if (!((c[1 + i] >= '0' && c[1 + i] <= '9') ||
+                      (c[1 + i] >= 'a' && c[1 + i] <= 'f'))) good = 0;
+            if (good) { memcpy(hex, c + 1, 64); hex[64] = 0; ok = 1; }
+        }
+    }
+    fclose(f);
+    return ok;
+}
+
+static void shadow_write(const char *hex) {
+    mkdir("/etc", 0755);
+    mkdir("/etc/lyra", 0700);
+    FILE *f = fopen(SHADOW_FILE, "w");
+    if (!f) return;
+    fprintf(f, "lyra:%s\n", hex);
+    fclose(f);
+}
+
+/* compare 32 bytes without leaking where they differ */
+static int same_hash(const char *a, const char *b) {
+    unsigned diff = 0;
+    for (int i = 0; i < 64; i++) diff |= (unsigned)(a[i] ^ b[i]);
+    return diff == 0;
+}
+
+static void message(const char *s, u32 c) {
+    snprintf(g_msg, sizeof g_msg, "%s", s);
+    g_msgc = c;
+}
+
 static void login_loop(int kbd, int mouse, const BootInfo *bi) {
-    char pwd[20] = "";
+    char pwd[36] = "";
+    char first[36] = "";
+    char stored[65];
+    int have = shadow_read(stored);
+    int setup = !have;               /* first boot: choose one */
+    int confirm = 0;
+    int fails = 0;
     char clock_now[8], clock_shown[8];
     int shift = 0, caret = 1, n = 0;
     u64 last = now_ms();
+
+    if (setup) message("首次启动 · 设置一个密码（至少 4 位）", MSG_DIM);
+    else       message("输入密码 · 回车解锁", MSG_DIM);
 
     clock_text(clock_shown, sizeof clock_shown);
     /* The pointer arrives with the login page, not with the logo: the boot
@@ -335,7 +403,7 @@ static void login_loop(int kbd, int mouse, const BootInfo *bi) {
         if (kbd >= 0) { ki = nfd; pfd[nfd].fd = kbd; pfd[nfd].events = POLLIN; nfd++; }
         if (mouse >= 0) { mi = nfd; pfd[nfd].fd = mouse; pfd[nfd].events = POLLIN; nfd++; }
         int pr = poll(pfd, nfd, 460);
-        int dirty = 0;
+        int dirty = 0, full = 0;
         int keyev = pr > 0 && ki >= 0 && (pfd[ki].revents & POLLIN);
         int mev = pr > 0 && mi >= 0 && (pfd[mi].revents & POLLIN);
 
@@ -350,7 +418,55 @@ static void login_loop(int kbd, int mouse, const BootInfo *bi) {
                     continue;
                 }
                 if (ev.value != 1) continue;
-                if (ev.code == KEY_ENTER || ev.code == KEY_KPENTER) { drain(kbd); return; }
+                if (ev.code == KEY_ENTER || ev.code == KEY_KPENTER) {
+                    if (setup) {
+                        if (!confirm) {
+                            if (n < 4) {
+                                message("太短了 · 至少 4 位", MSG_WARN);
+                                n = 0; pwd[0] = 0;
+                            } else {
+                                memcpy(first, pwd, sizeof first);
+                                n = 0; pwd[0] = 0;
+                                confirm = 1;
+                                message("再输入一次 · 两次要一样", MSG_DIM);
+                            }
+                        } else if (strcmp(first, pwd)) {
+                            confirm = 0;
+                            n = 0; pwd[0] = 0;
+                            message("两次不一致 · 重新设置", MSG_WARN);
+                        } else {
+                            char h[65];
+                            hash_pw(pwd, h);
+                            shadow_write(h);
+                            message("密码已保存", MSG_OK);
+                            draw_login(bi); draw_field(pwd, 0); fb_flush();
+                            usleep(260000);
+                            drain(kbd);
+                            return;
+                        }
+                    } else {
+                        char h[65];
+                        hash_pw(pwd, h);
+                        if (same_hash(h, stored)) {
+                            drain(kbd);
+                            return;
+                        }
+                        fails++;
+                        n = 0; pwd[0] = 0;
+                        if (fails >= 3) {
+                            message("密码错误 · 连续 3 次，等 3 秒", MSG_WARN);
+                            draw_login(bi); draw_field(pwd, 0); fb_flush();
+                            usleep(3000000);
+                            fails = 0;
+                            message("再试一次", MSG_DIM);
+                        } else {
+                            message("密码不对 · 再试一次", MSG_WARN);
+                        }
+                    }
+                    caret = 1; last = now_ms();
+                    full = 1; dirty = 0;
+                    continue;
+                }
                 if (ev.code == KEY_BACKSPACE) {
                     if (n > 0) { pwd[--n] = 0; caret = 1; last = now_ms(); dirty = 1; }
                 } else if (ev.code == KEY_ESC) {
@@ -373,13 +489,14 @@ static void login_loop(int kbd, int mouse, const BootInfo *bi) {
             clock_text(clock_now, sizeof clock_now);
             if (strcmp(clock_now, clock_shown)) {
                 memcpy(clock_shown, clock_now, sizeof clock_shown);
-                draw_login(bi);
-                draw_field(pwd, caret);
-                fb_flush();
-                dirty = 0;
+                full = 1; dirty = 0;
             }
         }
-        if (dirty) {
+        if (full) {
+            draw_login(bi);
+            draw_field(pwd, caret);
+            fb_flush();
+        } else if (dirty) {
             draw_field(pwd, caret);
             fb_flush_rect(g_fx - 2, g_fy - 2, g_fw + 4, g_fh + 4);
         }

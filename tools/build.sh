@@ -50,7 +50,6 @@ WITH_X11=$(V WITH_X11)
 if [ "$WITH_X11" = 1 ] && [ -d vendor/x11 ]; then
     cp -a vendor/x11/. rootfs/
     mkdir -p rootfs/etc/X11 rootfs/tmp rootfs/run
-    cp boot/xorg.conf rootfs/etc/X11/xorg.conf
     make -s VARIANT="$VARIANT" wm
     cp "build/$VARIANT/lyra-wm" rootfs/usr/bin/lyra-wm
     chmod +x rootfs/usr/bin/xterm rootfs/usr/bin/xkbcomp rootfs/usr/bin/xeyes \
@@ -58,14 +57,14 @@ if [ "$WITH_X11" = 1 ] && [ -d vendor/x11 ]; then
     echo "x11    : $(du -sh vendor/x11 | cut -f1) ($(find vendor/x11 -type f | wc -l) files)"
 fi
 
-if [ -n "$KMOD" ]; then cp "$KMOD" rootfs/lib/e1000.ko; fi
-# the pointer driver, when this branch's kernel ships it as a module
-[ -f "vendor/$BRANCH/psmouse.ko" ] && cp "vendor/$BRANCH/psmouse.ko" rootfs/lib/
-if [ -n "$DMOD" ]; then
-    cp "$DMOD" rootfs/lib/ata_piix.ko
-    # the installer reads the ISO off /dev/sr0, which needs the CD-ROM stack
-    libdir=$(dirname "$DMOD")
-    for m in cdrom sr_mod isofs; do cp "$libdir/$m.ko" rootfs/lib/; done
+# Every module the branch ships, not a hand-picked few.  The storage,
+# input and network lists in init load what exists and ignore the rest, so
+# a machine with an NVMe disk or a Realtek NIC works without a rebuild.
+if [ -n "$KMOD" ]; then
+    for m in "vendor/$BRANCH"/*.ko; do
+        [ -e "$m" ] && cp "$m" rootfs/lib/
+    done
+    echo "mods   : $(ls rootfs/lib/*.ko 2>/dev/null | wc -l) modules, $(du -sh rootfs/lib | cut -f1)"
 fi
 chmod +x rootfs/init rootfs/bin/busybox
 
@@ -100,11 +99,27 @@ wget() {
 EOS
 fi
 
+cat > rootfs/etc/welcome.txt <<'EOS'
+欢迎使用 Lyra 1.0。
+
+这个终端现在能显示中文：GB2312 一级字库，16×17 点阵，一个汉字占两格。
+文件名、日志、README 里的中文都能正常显示，不需要额外的字体包。
+
+  cat /etc/welcome.txt    再看一遍
+  uname -a                看看内核
+EOS
+
 cat > rootfs/etc/issue <<EOF
-Lyra 0.1 ($BRANCH)  ·  $FLAVOR  ·  输入 uname -a 看看内核
+Lyra 1.0 ($BRANCH)  ·  $FLAVOR  ·  输入 uname -a 看看内核
 EOF
 
 printf 'nameserver 10.0.2.3\n' > rootfs/etc/resolv.conf
+
+# The Mozilla root store: 216 KB that turns https from "encrypted" into
+# "encrypted with the right server".  minimal carries it too - a system that
+# can install software over TLS should be able to check what it fetched.
+mkdir -p rootfs/etc/ssl/certs
+cp vendor/ca-certificates.crt rootfs/etc/ssl/certs/ca-certificates.crt
 
 (cd rootfs && find . | ./bin/busybox cpio -o -H newc 2>/dev/null | gzip -9 \
     > ../build/initramfs.cpio.gz)

@@ -1,6 +1,7 @@
 #include "font.h"
 #include "fb.h"
 #include "font_data.h"
+#include "font_cjk.h"
 
 extern const unsigned char g_font_small_bits[];
 extern const unsigned short g_font_small_adv[];
@@ -22,6 +23,10 @@ extern const unsigned short g_font_mono_adv[];
 extern const unsigned int g_font_mono_cp[];
 extern const int g_font_mono_count, g_font_mono_w, g_font_mono_h, g_font_mono_base;
 
+extern const unsigned char g_font_cjk_bits[];
+extern const unsigned short g_font_cjk_adv[];
+extern const unsigned int g_font_cjk_cp[];
+
 extern const unsigned char g_font_brand_bits[];
 extern const unsigned short g_font_brand_adv[];
 extern const unsigned int g_font_brand_cp[];
@@ -38,6 +43,14 @@ const Font g_font_head  = FONT_OBJ(head, HEAD);
 #endif
 const Font g_font_mono  = FONT_OBJ(mono, MONO);
 const Font g_font_brand = FONT_OBJ(brand, BRAND);
+
+/* The terminal's CJK face: fixed 16px cells, so a double-width glyph covers
+   exactly two 8px cells.  Only the terminal uses it. */
+const Font g_font_term_cjk = {
+    g_font_cjk_bits, g_font_cjk_adv, g_font_cjk_cp,
+    G_FONT_CJK_COUNT, G_FONT_CJK_W, G_FONT_CJK_H,
+    (G_FONT_CJK_W + 1) / 2, G_FONT_CJK_BASE,
+};
 
 int font_line_height(const Font *f) { return f->h; }
 

@@ -33,16 +33,25 @@ int fb_init(void *unused) {
     struct fb_fix_screeninfo fi;
     if (ioctl(fd, FBIOGET_VSCREENINFO, &vi) < 0) { close(fd); return -1; }
     if (ioctl(fd, FBIOGET_FSCREENINFO, &fi) < 0) { close(fd); return -1; }
-    if (vi.bits_per_pixel != 32) { close(fd); return -1; }
+    /* 32 is what everything modern hands out; 16 is what a lot of older
+       laptops and every vesafb fallback hand out.  Refusing 16 meant the
+       system fell back to a text shell on exactly the machines that have
+       no other way to show a desktop. */
+    if (vi.bits_per_pixel != 32 && vi.bits_per_pixel != 24 &&
+        vi.bits_per_pixel != 16) { close(fd); return -1; }
 
     g_fb.w = vi.xres;
     g_fb.h = vi.yres;
     g_fb.pitch = fi.line_length;
     g_fb.bpp = vi.bits_per_pixel;
     g_vi = vi;
-    g_fb.rpos = vi.red.offset;
-    g_fb.gpos = vi.green.offset;
-    g_fb.bpos = vi.blue.offset;
+    /* The back buffer is always RGB888, whatever the scanout wants.  Every
+       drawing routine extracts channels with these three offsets, so
+       pinning them keeps the 16bpp path from turning red into a shade of
+       green; the conversion happens once, in store_px(). */
+    g_fb.rpos = 16;
+    g_fb.gpos = 8;
+    g_fb.bpos = 0;
 
     size_t sz = (size_t)fi.line_length * (size_t)vi.yres_virtual;
     void *p = mmap(NULL, sz, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
@@ -59,12 +68,42 @@ int fb_init(void *unused) {
 
 static void cursor_paint_hw(void);
 
+/* native RGB888 at 32bpp is the common case and costs one memcpy per row */
+static int fast32(void) {
+    return g_fb.bpp == 32 && g_vi.red.offset == 16 && g_vi.green.offset == 8 &&
+           g_vi.blue.offset == 0 && g_vi.red.length == 8 &&
+           g_vi.green.length == 8 && g_vi.blue.length == 8;
+}
+
+/* one pixel, any scanout format */
+static inline void store_px(u8 *row, int x, u32 c) {
+    u32 r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
+    if (g_fb.bpp == 16) {
+        ((u16 *)row)[x] = (u16)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+    } else if (g_fb.bpp == 24) {
+        u8 *p = row + (size_t)x * 3;
+        p[0] = (u8)b; p[1] = (u8)g; p[2] = (u8)r;
+    } else {
+        ((u32 *)row)[x] = (r << g_vi.red.offset) | (g << g_vi.green.offset) |
+                          (b << g_vi.blue.offset);
+    }
+}
+
 void fb_flush(void) {
     if (!g_fb.ready) return;
     u8 *dst = (u8 *)g_fb.hw;
-    u8 *src = (u8 *)g_fb.buf;
-    for (int y = 0; y < g_fb.h; y++)
-        memcpy(dst + y * g_fb.pitch, src + y * g_fb.w * 4, g_fb.w * 4);
+    u32 *src = g_fb.buf;
+    if (fast32()) {
+        for (int y = 0; y < g_fb.h; y++)
+            memcpy(dst + (size_t)y * g_fb.pitch, src + (size_t)y * g_fb.w,
+                   (size_t)g_fb.w * 4);
+    } else {
+        for (int y = 0; y < g_fb.h; y++) {
+            u8 *row = dst + (size_t)y * g_fb.pitch;
+            u32 *srow = src + (size_t)y * g_fb.w;
+            for (int x = 0; x < g_fb.w; x++) store_px(row, x, srow[x]);
+        }
+    }
     cursor_paint_hw();
 
     /* simpledrm hands out a shadow buffer: the stores above only reach it.
@@ -83,9 +122,17 @@ void fb_flush_rect(int x, int y, int w, int h) {
     if (x + w > g_fb.w) w = g_fb.w - x;
     if (y + h > g_fb.h) h = g_fb.h - y;
     if (w <= 0 || h <= 0) return;
-    for (int r = 0; r < h; r++)
-        memcpy((u8 *)g_fb.hw + (off_t)(y + r) * g_fb.pitch + (off_t)x * 4,
-               g_fb.buf + (y + r) * g_fb.w + x, (size_t)w * 4);
+    if (fast32()) {
+        for (int r = 0; r < h; r++)
+            memcpy((u8 *)g_fb.hw + (size_t)(y + r) * g_fb.pitch + (size_t)x * 4,
+                   g_fb.buf + (size_t)(y + r) * g_fb.w + x, (size_t)w * 4);
+    } else {
+        for (int r = 0; r < h; r++) {
+            u8 *row = (u8 *)g_fb.hw + (size_t)(y + r) * g_fb.pitch;
+            u32 *srow = g_fb.buf + (size_t)(y + r) * g_fb.w;
+            for (int i = 0; i < w; i++) store_px(row, x + i, srow[x + i]);
+        }
+    }
     cursor_paint_hw();
     struct fb_var_screeninfo v = g_vi;
     v.xoffset = 0;
@@ -348,13 +395,13 @@ static void cursor_paint_hw(void) {
     for (int j = 0; j < CUR_H; j++) {
         int y = g_cury + j;
         if ((unsigned)y >= (unsigned)g_fb.h) continue;
-        u32 *row = (u32 *)((u8 *)g_fb.hw + (off_t)y * g_fb.pitch);
+        u8 *row = (u8 *)g_fb.hw + (size_t)y * g_fb.pitch;
         for (int i = 0; i < CUR_W; i++) {
             int x = g_curx + i;
             if ((unsigned)x >= (unsigned)g_fb.w) continue;
             char v = g_cursor[j][i];
-            if (v == '1') row[x] = white;
-            else if (v == '2') row[x] = edge;
+            if (v == '1') store_px(row, x, white);
+            else if (v == '2') store_px(row, x, edge);
         }
     }
 }

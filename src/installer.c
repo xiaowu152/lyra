@@ -543,6 +543,27 @@ static int copy_file(const char *src, const char *dst, int step) {
    carry the catalogue only - nothing is installed, but the page is there. */
 static int g_have_comp;
 
+/* The password lives in the live system's /etc, not in the initramfs that
+   ships on the disc.  A third (tiny) archive carries it onto the disk, so
+   the machine the user just installed asks for the password they just
+   chose instead of asking them to choose one again. */
+static int g_have_user;
+
+static int build_user(void) {
+    g_have_user = 0;
+    if (access("/etc/lyra/shadow", F_OK) != 0) return 0;
+    char cmd[512];
+    snprintf(cmd, sizeof cmd,
+        "{ rm -rf /tmp/uroot && mkdir -p /tmp/uroot/etc/lyra && "
+        "cp /etc/lyra/shadow /tmp/uroot/etc/lyra/shadow && "
+        "chmod 600 /tmp/uroot/etc/lyra/shadow && "
+        "(cd /tmp/uroot && find . | cpio -o -H newc | gzip -9) "
+        "> " MOUNT_DST "/boot/user.cpio.gz; } 2>/tmp/user.log");
+    if (system(cmd) != 0) return -1;
+    g_have_user = 1;
+    return 0;
+}
+
 static int build_components(void) {
     g_have_comp = 0;
     /* a source build may not have repo/ at all: the system still installs,
@@ -624,12 +645,18 @@ static int install(const char *src_dir) {
     if (copy_file(s, d, 3) != 0) { umount(MOUNT_DST); return -1; }
     set_step(3, 2, 100);
 
+    if (build_user() != 0) {
+        snprintf(g_ui.msg, sizeof g_ui.msg, "写用户配置失败");
+        umount(MOUNT_DST);
+        return -1;
+    }
+
     /* ---- 5. optional components ---- */
     set_step(4, 1, -1);
     if (build_components() != 0) {
         char log[700];
         if (read_file("/tmp/comp.log", log, sizeof log) > 0 && log[0])
-            snprintf(g_ui.msg, sizeof g_ui.msg, "组件打包失败：%s", log);
+            snprintf(g_ui.msg, sizeof g_ui.msg, "组件打包失败：%.160s", log);
         else
             snprintf(g_ui.msg, sizeof g_ui.msg, "组件打包失败（没有输出）");
         umount(MOUNT_DST);
@@ -648,17 +675,18 @@ static int install(const char *src_dir) {
     }
     char cfg[640];
     snprintf(cfg, sizeof cfg,
-        "set timeout=1\n"
-        "set timeout_style=hidden\n"
+        "set timeout=2\n"
+        "set timeout_style=menu\n"
         "set default=0\n"
-        "menuentry \"Lyra 0.1\" {\n"
+        "menuentry \"Lyra 1.0\" {\n"
         "    insmod all_video\n"
         "    set gfxmode=1024x768x32\n"
         "    set gfxpayload=1024x768x32\n"
         "    linux /boot/vmlinuz console=ttyS0,115200 quiet loglevel=3"
         " vt.global_cursor_default=0\n"
-        "    initrd /boot/initramfs.cpio.gz%s\n"
+        "    initrd /boot/initramfs.cpio.gz%s%s\n"
         "}\n",
+        g_have_user ? " /boot/user.cpio.gz" : "",
         g_have_comp ? " /boot/components.cpio.gz" : "");
     if (write(fd, cfg, strlen(cfg)) != (ssize_t)strlen(cfg)) {
         close(fd);

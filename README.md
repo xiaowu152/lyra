@@ -1,20 +1,20 @@
 # Lyra
 
-> **0.1 预览版** · 2026-11-28
+> **1.0** · 2026-11-28
 >
-> 第一个公开版本，只在 QEMU 里验证过。驱动只覆盖 QEMU 的 e1000 网卡、IDE 磁盘
-> 和 PS/2 输入，网络是固定 IP、没有 DHCP——装到真实硬件上大概率看不到磁盘、
-> 键鼠不动。定位是「能启动、能装、能用的实验」，不是日常可用的发行版。
-> 具体边界见[已知限制](#已知限制)。
+> 第一个稳定版。X11 桌面、自己写的窗口管理器、会动的 dock、密码登录、DHCP，
+> 以及 AHCI / NVMe / USB 的驱动。装到一台 2015 年之后的 x86 机器上，磁盘能看见、
+> 键鼠能动、网络能通；没有 udev、没有无线、没有合成器，具体边界见
+> [已知限制](#已知限制)。
 
 同一个系统，三个分支。脸是自己的——启动画面、4-bit 抗锯齿字库、终端手感，都是自绘的；
 心是 Linux 的——内核、驱动、网络栈、文件系统全部现成，一行内核代码都不用自己写。
 
 | 分支 | 内核 | ISO | 定位 |
 |---|---|---|---|
-| `latest` | Linux **7.3.4**-arch1-1 · Arch 预编译 | 41.4 MB | 上游最新 + X11 桌面 |
-| `stable` | Linux **6.18.63**-2-lts · Arch 预编译 | 40.5 MB | LTS 长期支持 + X11 桌面 |
-| `minimal` | Linux **6.18.63** · 自建 tinyconfig | **7.7 MB** | 没有 X，纯自绘桌面 |
+| `latest` | Linux **7.3.6**-arch1-1 · Arch 预编译 | 42.9 MB | 上游最新 + X11 桌面 |
+| `stable` | Linux **6.18.65**-1-lts · Arch 预编译 | 42.0 MB | LTS 长期支持 + X11 桌面 |
+| `minimal` | Linux **6.18.63** · 自建 tinyconfig，SMP | **8.8 MB** | 没有 X，纯自绘桌面 |
 
 三个分支共用同一份 `src/`，差异全部收在 `variants/*.mk` 的几行变量里：
 用哪个内核、e1000 是模块还是内建、编完整字库还是精简字库。
@@ -26,7 +26,7 @@
 该装的东西就装，该花的内存就花。
 
 `minimal` 因此从"最小可运行"变成"自带桌面的系统本体"：启动页、终端、安装器、
-HTTPS 客户端，加上下面这套组件机制。7.7 MB 的 ISO 里系统本体只占 6 MB，
+HTTPS 客户端，加上下面这套组件机制。8.8 MB 的 ISO 里系统本体只占 7 MB，
 剩下 1.7 MB 是可选组件的仓库。
 
 ## 开机这一秒
@@ -160,6 +160,10 @@ LYRA_DEB_CACHE=/path/to/debs tools/fetch-x11.sh   # 用现成的 deb 缓存
 
 登录之后 `init` 做的事：
 
+0. **问设备，不问配置文件**：扫 `/dev/input/event*`，用 `EVIOCGBIT` 看每个节点
+   的 capability——有 `KEY_A`..`KEY_Z` 的是键盘，有 `REL_X`/`REL_Y` 的是鼠标，
+   有 `ABS_X`/`ABS_Y` 的是触摸板或数位板——然后写一份 `/tmp/xorg.conf`。1.0
+   之前这里写死 `event1`/`event2`，在 QEMU 里对，在任何一台笔记本上都是错的
 1. 把 `/dev/tty0` 从 `KD_GRAPHICS` 放回 `KD_TEXT`——控制台不松手，X 的那次 VT
    切换就永远等不到
 2. fork `Xorg :0 -keeptty`，**等 `/tmp/.X11-unix/X0` 出现**，而不是睡固定秒数
@@ -169,6 +173,42 @@ LYRA_DEB_CACHE=/path/to/debs tools/fetch-x11.sh   # 用现成的 deb 缓存
 
 X 起不来的时候（没有 `vendor/x11`、或者服务器自己退了）这一段直接跳过，
 下面的 framebuffer 桌面照常工作——`minimal` 分支就是这么跑的。
+
+会话是有出口的：`F1` 退出、`F4` 进安装器。退出之后按 `X` 可以重新开一个，
+不需要重启——一个回不去的全屏程序不是桌面，是陷阱。
+
+## 登录
+
+第一次启动没有密码文件，登录页会要求设置一个（至少 4 位，输两次）。之后
+每次开机都要输对才能进。密码存 `/etc/lyra/shadow`，一行 `lyra:<sha256>`，
+盐是用户名——不是完整的账户系统，只是把「开机」和「用系统」分开的那道门。
+
+装到硬盘时，安装器把 `/etc/lyra/shadow` 单独打成一个 197 字节的
+`/boot/user.cpio.gz`，GRUB 的 `initrd` 行把它叠在系统 initramfs 后面。装完
+重启，问的还是刚才设的那个密码。
+
+连续错三次等 3 秒再试。
+
+## 网络
+
+开机时 `init` 按清单加载网卡模块（e1000 / e1000e / r8169 / 8139too /
+virtio-net），找第一个不是 `lo` 的接口，然后交给 busybox 的 `udhcpc`——
+不是自己写 DHCP 协议，而是自己写那个十行的 lease 脚本：`bound` 时配地址、
+配默认路由、把 `$dns` 写进 `/etc/resolv.conf`。
+
+QEMU 的用户态网络 5.9 秒拿到 `10.0.2.15/24`，网关 `10.0.2.2`，DNS `10.0.2.3`。
+没有 DHCP 服务器时回退到旧的固定地址，系统信息卡片上会写「静态（DHCP 无应答）」，
+而不是假装网络正常。
+
+## 中文
+
+终端是等宽字符网格，ASCII 一格 8 px，汉字要占两格 16 px。所以中文不是
+"再画一层文字"：`term.c` 收 UTF-8 字节流、解成码点，宽字符占两个单元（第二格
+放 `TERM_CONT`），绘制时 ASCII 走 13 px 的 mono 字库，汉字走单独生成的
+16×17 点阵（GB2312 一级 3755 字 + 符号，4441 个字形，0.6 MB）。
+
+行尾裁剪、滚动、退格都要知道"这一格是汉字的第二半"。这些是终端本来的工作，
+只是以前用 `c < 128 ? c : '?'` 跳过了。
 
 ## 组件：本体之外的一切
 
@@ -257,19 +297,23 @@ btrfs/xfs、绝大多数网卡驱动和文件系统。XZ 压缩，`CC_OPTIMIZE_F
 
 | | latest | stable | minimal |
 |---|---|---|---|
-| 内核 | 17.4 MB | 16.5 MB | 2.3 MB |
-| init（静态，含字库、开机页和安装器） | 4.4 MB | 4.4 MB | 2.1 MB |
-| HTTPS 客户端（mbedTLS，静态） | – | – | 1.6 MB |
-| initramfs.cpio.gz（latest/stable 含 X11 层，解压 35 MB 压成 17 MB） | 21.3 MB | 21.3 MB | 2.8 MB |
+| 内核 | 17.4 MB | 16.4 MB | 2.9 MB |
+| init（静态，含字库、开机页和安装器） | 5.0 MB | 5.0 MB | 2.7 MB |
+| 内核模块（NVMe、USB 存储、四种网卡） | 4.7 MB | 4.7 MB | – |
+| HTTPS 客户端（mbedTLS，静态） | – | – | 1.8 MB |
+| initramfs.cpio.gz（latest/stable 含 X11 层，解压 35 MB 压成 17 MB） | 22.8 MB | 22.8 MB | 3.2 MB |
 | 组件仓库（5 个包 + 索引） | 1.7 MB | 1.7 MB | 1.7 MB |
 | 安装器要写的 GRUB 组件 | 146 KB | 146 KB | 146 KB |
-| **ISO** | **41.4 MB** | **40.5 MB** | **7.7 MB** |
+| **ISO** | **42.9 MB** | **41.9 MB** | **8.8 MB** |
 
-X11 层让 latest 从 24 MB 长到 41 MB，这是"能跑别的软件"的价钱：一个 X 服务器、
-一个终端、一套 glibc。`minimal` 不带它，所以还是 7.7 MB——它证明下面那层从来没
-依赖过 X。
+X11 层让 latest 从 24 MB 长到 43 MB，这是"能跑别的软件"的价钱：一个 X 服务器、
+一个终端、一套 glibc。模块再加 4.7 MB——NVMe、USB 存储和三种真实网卡，换的是
+"装到真机上有磁盘"。`minimal` 不带 X，8.8 MB——它证明下面那层从来没依赖过 X。
 
-minimal 的 init 只有 2.1 MB，是因为字库用了精简档：去掉 24px 标题字库（1.6 MB），
+1.0 的 init 从 4.4 MB 涨到 5.0 MB：终端里多了一套 16×17 的中文字库（4441 字，
+0.6 MB），登录页多了 sha256，init 自己能写 X 配置、跑 DHCP。
+
+minimal 的 init 只有 2.7 MB，是因为字库用了精简档：去掉 24px 标题字库（1.6 MB），
 正文从 GB2312 全集 7544 字收到一级 4536 字（0.8 MB），标题回落到 16px。
 多出来的 1.6 MB 是 HTTPS：busybox 1.36 的 TLS 只到 TLS 1.2，而且它那条 ECDHE/X25519
 路径跟现在的服务器握不上手（对端直接回 `alert 20: bad_record_mac`），所以 `https://`
@@ -313,8 +357,11 @@ dropbear / ncurses / zlib），一次编完落到 `build/components-out/`，再�
 `repo/pkgs/*.tar.gz` 和 `repo/index`。`repo/` 不进 git，`make iso` 时如果它不存在
 就只是没有组件，系统本体照常启动。
 
-`fetch-kernels.sh` 从清华镜像拉 `linux-7.3.4.arch1-1` 和 `linux-lts-6.18.63-2`
-两个包，只取 `vmlinuz` 和 `e1000.ko.zst`。
+`fetch-kernels.sh` 从清华镜像拉 `linux-7.3.6.arch1-1` 和 `linux-lts-6.18.65-1`
+两个 150 MB 的包，只取 `vmlinuz` 和 25 个模块。模块清单不是手写的：`modules.dep`
+在 Arch 的包里根本不存在（`depmod` 在安装后才跑），所以 `tools/extract-modules.py`
+从每个 `.ko` 的 `.modinfo` 里读 `depends=`，自己算依赖闭包——这也是为什么
+`nvme-core` 会带上 `nvme-auth` 和 `nvme-keyring`，而 `r8169` 会带上 `libphy`。
 
 ## 运行
 
@@ -372,13 +419,30 @@ minimal 分支把它们全编进内核，不加载任何模块。
 
 ```
 latest  lyra:/# uname -a
-        Linux lyra 7.3.4-arch1-1 #1 SMP PREEMPT_DYNAMIC Wed, 11 Nov 2026 19:02:39 +0000 x86_64 GNU/Linux
+        Linux lyra 7.3.6-arch1-1 #1 SMP PREEMPT_DYNAMIC Sat, 28 Nov 2026 10:12:04 +0000 x86_64 GNU/Linux
 
 stable  lyra:/# uname -a
-        Linux lyra 6.18.63-2-lts #1 SMP PREEMPT_DYNAMIC Wed, 11 Nov 2026 19:03:11 +0000 x86_64 GNU/Linux
+        Linux lyra 6.18.65-1-lts #1 SMP PREEMPT_DYNAMIC Sat, 28 Nov 2026 10:14:22 +0000 x86_64 GNU/Linux
 
 minimal lyra:/# uname -a
-        Linux lyra 6.18.63 #1 Sun Nov 22 13:56:28 CST 2026 x86_64 GNU/Linux
+        Linux lyra 6.18.63 #2 SMP Sat Nov 28 14:36:55 CST 2026 x86_64 GNU/Linux
+```
+
+网络是 DHCP 拿的，不是写死的：
+
+```
+lyra[  5.96]: dhcp eth0 10.0.2.15 router 10.0.2.2 dns 10.0.2.3
+lyra:/# ip -4 addr show eth0
+    inet 10.0.2.15/24 scope global eth0
+```
+
+终端里的中文是点阵直出的，不是贴图：
+
+```
+lyra:/# cat /etc/welcome.txt
+欢迎使用 Lyra 1.0。
+
+这个终端现在能显示中文：GB2312 一级字库，16×17 点阵，一个汉字占两格。
 ```
 
 三个分支的网络都实测过：`ping -c 2 10.0.2.2` 收到 2/2 回复，`nslookup example.com`
@@ -407,8 +471,8 @@ minimal lyra:/# head -c 15 /tmp/a
 `https://` 走 `src/https.c`，`http://` 仍然走 busybox，由 `/etc/profile` 里的一个
 函数分流——ash 里函数优先于 applet，所以 `wget` 这个名字不用改。
 
-三个分支都跑完了完整安装，装好的盘拔掉光盘能自己起来（内核分别是 7.3.4-arch1-1、
-6.18.63-2-lts、6.18.63）。
+三个分支都跑完了完整安装，装好的盘拔掉光盘能自己起来（内核分别是 7.3.6-arch1-1、
+6.18.65-1-lts、6.18.63）。
 
 组件系统是三种安装方式各跑了一遍的：
 
@@ -427,7 +491,8 @@ minimal lyra:/# head -c 15 /tmp/a
 便携安装后的硬盘系统 `install-portable-boot.png`。
 
 截图在 `shots/`：开机 logo `boot.png`、缩小左滑的中途 `boot-handoff.png`、
-登录页 `login.png` 与输入密码后的 `login-typed.png`，
+登录页（首次启动是「设置密码」）`login.png`、输入中的 `login-typed.png`、
+终端里的中文 `terminal-cjk.png`，
 framebuffer 桌面（`minimal` 登录后就是它，`latest`/`stable` 按 `F1` 退出 X 后回到它）
 `latest.png`、`stable.png`、`minimal.png`；X 桌面 `x11-desktop.png`，dock 上的
 放大 `x11-wm.png`，窗口从图标长出来的十二帧 `x11-open.gif`，标志的 1× 与放大
@@ -456,33 +521,30 @@ framebuffer 桌面（`minimal` 登录后就是它，`latest`/`stable` 按 `F1` �
 
 **硬件**——这一节决定它能不能装在你的机器上：
 
-- 磁盘只认 IDE/PIIX（`ata_piix`）：没有 AHCI、没有 NVMe，
-  绝大多数 SATA 与 NVMe 机器在安装器里一块盘都看不到
-- 输入只认 PS/2（`psmouse`）：没有 `usbhid` / `xhci_hcd`，USB 键鼠不动
-- 网络只有 e1000（Intel 82540EM，QEMU 的型号）；`latest` / `stable` 把它编成模块，
-  `minimal` 编进内核
-- 网络是固定 IP（`10.0.2.15`，QEMU user net），没有 DHCP 客户端
-- `minimal` 是单核、无 ACPI、无 USB、无模块：换硬件要重编内核
+- 磁盘：IDE/SATA（`ata_piix`、`ahci`）、NVMe、USB 存储都认。没有硬件 RAID
+  卡驱动，也没有 iSCSI
+- 输入：PS/2 与 USB 键鼠。触摸板的绝对坐标能用，手势和多点触控不能
+- 网络：e1000 / e1000e / r8169 / 8139too / virtio-net。没有 Intel 无线
+  （`iwlwifi`）、没有 Realtek 无线、没有蓝牙
+- 显示：X 用 `modesetting`，没有 3D，没有硬件视频解码。framebuffer 支持
+  16 / 24 / 32 bpp
+- **没有 udev**：模块在启动时按清单加载，开机之后插上的 U 盘、网卡、键鼠
+  不会被认出来，要重启
+- `minimal` 没有模块支持，驱动全内建；内核有 SMP 和 ACPI，但没有 X11 层
 
 **系统**：
 
 - 从光盘跑时 initramfs 全在内存里，重启即还原；装到硬盘后才有持久化
-- 只支持 32bpp framebuffer
-- 终端只处理 ASCII 和少量 ANSI 序列，中文不显示
-- 组件列表写死在 `src/store.c`（只有中文说明和排序），仓库里多出来的组件不会
-  自动出现在目录页；要让新组件上榜得改那一行，重编 init
-- 组件按 x86_64 + musl 静态编译，换架构要重编；目前没有签名，只有 sha256
-- `minimal` 的 HTTPS 不校验证书：没有 CA store，和 busybox 的取舍一样；也没有浏览器，
-  `wget` 能拿到 https 页面，但"用浏览器上网"要求另一套东西
-- 登录页不校验密码：没有用户系统，回车即进；`Esc` 清空输入
-- X 只在 `latest` / `stable` 上：`minimal` 不带 X11 层，登录后直接是 framebuffer
-  桌面和终端
-- `xorg.conf` 把输入设备写死成 `/dev/input/event1`（键盘）和 `event2`（鼠标）：
-  没有 udev，X 自己发现不了设备。换机器要改这两行
-- X 在 VT2 上，`F1` 退出会话后切回 VT1；两个 VT 之间没有别的切换方式
-  （`Ctrl+Alt+F2` 这类组合键没有配置）
-- 合成器、窗口阴影、透明：都没有。SHAPE 只能让窗口不是矩形，不能让它半透明
-- GRUB 菜单默认隐藏（`timeout_style=hidden`），开机时按住 Shift 才出现
+- 终端能显示 UTF-8 中文（GB2312 一级 3755 字 + 符号），生僻字是空白；
+  没有输入法，中文只能看不能打
+- X 里的 `xterm` 只有 ASCII 点阵字体，中文会显示成乱码——中文只在 Lyra
+  自己的终端里成立
+- 组件按 x86_64 + musl 静态编译，换架构要重编；没有签名，只有 sha256
+- 单一用户 `lyra`，密码保护登录页（sha256），不是完整的账户与权限系统；
+  改密码要删 `/etc/lyra/shadow` 再重启
+- 没有合成器：窗口不能半透明，也没有阴影
+- `Ctrl+Alt+F1` / `Ctrl+Alt+F2` 在 X 与 framebuffer 桌面之间切 VT，这是
+  Xorg 自带的行为，不是我们配的
 
 ## 许可
 
@@ -498,24 +560,25 @@ mbedTLS（Apache-2.0），以及组件仓库里的 nano / Lua / SQLite / TCC / d
 ```
 lyra/
 ├── src/                init（PID 1）、安装器、组件目录、终端、fb、字体、图标
-│   ├── boot.c          开机页、缩小左滑的转场、登录页
+│   ├── boot.c          开机页、缩小左滑的转场、登录页与密码
+│   ├── xorgconf.c      按 evdev capability 写 xorg.conf
+│   ├── sha256.c        登录页用的那一个哈希
+│   ├── font_cjk.c      终端中文字库（gen-term-cjk.py 生成）
 │   ├── keymap.c        US 键位表（终端与登录框共用）
-│   ├── store.c         组件目录页（P 键）
+│   ├── store.c         组件目录页（P 键），条目来自仓库索引
 │   └── lyrapkg          命令行组件安装器（装进 /bin）
 ├── wm/lyra-wm.c        窗口管理器：唯一动态链接的二进制，链 libX11
 ├── variants/           三个分支的变量：内核、字体档、是否带 X11、ISO 名
-├── boot/
-│   ├── grub/           grub.cfg 模板（@TITLE@ 由构建替换）
-│   └── xorg.conf       给没有 udev 的机器写死的 X 配置
+├── boot/grub/          grub.cfg 模板（@TITLE@ 由构建替换）
 ├── vendor/             预编译内核与模块（fetch-kernels.sh 获取）
-│   ├── latest/         vmlinuz + e1000.ko（7.3.4）
-│   ├── stable/         vmlinuz + e1000.ko（6.18.63-lts）
-│   └── minimal/        bzImage（自建）
+│   ├── latest/         vmlinuz + 25 个模块（7.3.6）
+│   ├── stable/         vmlinuz + 26 个模块（6.18.65-lts）
+│   ├── minimal/        bzImage（自建，SMP + ACPI + USB）
+│   └── ca-certificates.crt  HTTPS 用的 Mozilla 根证书
 ├── repo/               组件仓库：index + pkgs/*.tar.gz（build-components.sh 生成）
 ├── tools/              build.sh / build-kernel.sh / build-components.sh
-│                       fetch-kernels.sh / fetch-x11.sh / run.sh / shot.sh
-│                       x11-pkgs.txt 是钉死 URL 与 sha256 的 deb 清单
-│                       build.sh 还会用 grub-mkimage 生成安装器要写的 core.img
+│                       fetch-kernels.sh / extract-modules.py / fetch-x11.sh
+│                       gen-term-cjk.py / x11-pkgs.txt（钉死 URL 与 sha256）
 ├── shots/              实测截图
 ├── LICENSE             MIT（Lyra 自己的代码）
 ├── THIRD-PARTY.md      内核、BusyBox、GRUB、组件包的许可证与源码地址

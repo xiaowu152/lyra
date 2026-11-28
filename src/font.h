@@ -19,6 +19,7 @@ extern const Font g_font_head;    /* 24px headings, latin + gb2312 level 1 */
 #endif
 extern const Font g_font_mono;    /* 13px terminal */
 extern const Font g_font_brand;   /* 46px latin display */
+extern const Font g_font_term_cjk;/* 16x17, GB2312 level 1, terminal only */
 
 int  utf8_decode(const char *s, u32 *cp);           /* returns bytes consumed */
 int  font_glyph(const Font *f, u32 cp);             /* index or -1 */

@@ -5,6 +5,7 @@
 #include "icons.h"
 #include "boot.h"
 #include "mouse.h"
+#include "xorgconf.h"
 
 /* installer.c - full-screen installer, returns -1 when cancelled */
 int installer_run(int kbd);
@@ -21,6 +22,7 @@ int store_run(int kbd);
 #include <time.h>
 #include <stdarg.h>
 #include <poll.h>
+#include <dirent.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/ioctl.h>
@@ -196,37 +198,139 @@ static void load_mod(const char *path) {
     close(fd);
 }
 
-/* Disk + CD-ROM.  The Arch kernels ship all of this as modules: without
-   ata_piix there is no /dev/sda to install onto, and without sr_mod/isofs
-   the installer cannot read the files off the disc.  Order matters - sr_mod
-   needs cdrom.  The minimal kernel builds them in, so missing files are
-   not an error. */
+/* One list per kind of hardware.  A module that is not there costs one
+   failed finit_module call and nothing else, so the lists can be generous:
+   a laptop and a server will each ignore most of them.  Order is dependency
+   order - the kernel does not resolve it for us, because there is no udev
+   and no modprobe. */
+static const char *const STORAGE_MODS[] = {
+    /* NVMe and USB storage are modules; AHCI, SATA, SCSI and the USB host
+       controllers are built into the Arch kernel, so a SATA or NVMe machine
+       has its disk before this list runs. */
+    "/lib/nvme-keyring.ko", "/lib/nvme-auth.ko", "/lib/nvme-core.ko", "/lib/nvme.ko",
+    "/lib/ata_piix.ko", "/lib/ata_generic.ko",
+    "/lib/usb-storage.ko", "/lib/uas.ko",
+    "/lib/cdrom.ko", "/lib/sr_mod.ko", "/lib/isofs.ko",
+    NULL
+};
+
+static const char *const NIC_MODS[] = {
+    "/lib/mii.ko", "/lib/mdio_bus.ko", "/lib/libphy.ko", "/lib/mdio_devres.ko",
+    "/lib/pps_core.ko", "/lib/ptp.ko",
+    "/lib/r8169.ko", "/lib/e1000e.ko", "/lib/8139too.ko", "/lib/e1000.ko",
+    "/lib/failover.ko", "/lib/net_failover.ko", "/lib/virtio_net.ko",
+    NULL
+};
+
+/* usbhid, hid and the xHCI controller are built in here; psmouse is not.
+   The extra names cost one failed open() on a kernel that has them built
+   in, and save a rebuild on one that does not. */
+static const char *const INPUT_MODS[] = {
+    "/lib/hid.ko", "/lib/usbhid.ko",
+    "/lib/xhci_hcd.ko", "/lib/xhci_pci.ko",
+    "/lib/psmouse.ko",
+    NULL
+};
+
+static void load_list(const char *const *v) {
+    for (int i = 0; v[i]; i++) load_mod(v[i]);
+}
+
+/* Disk and CD-ROM.  The Arch kernels ship every controller as a module:
+   without one of the first four there is no disk to install onto, and
+   without sr_mod/isofs the installer cannot read the files off the disc.
+   The minimal kernel builds them in, so a missing file is not an error. */
 static void disk_setup(void) {
-    load_mod("/lib/ata_piix.ko");
-    load_mod("/lib/cdrom.ko");
-    load_mod("/lib/sr_mod.ko");
-    load_mod("/lib/isofs.ko");
-    usleep(250000);
+    load_list(STORAGE_MODS);
+    /* A USB disk needs a moment to enumerate; an IDE one is there already.
+       Ask for the nodes instead of sleeping a number that is wrong on both
+       a fast and a slow machine. */
+    for (int i = 0; i < 25; i++) {
+        if (access("/dev/sr0", F_OK) == 0 && access("/dev/sda", F_OK) == 0) break;
+        usleep(80000);
+    }
+    usleep(150000);
+}
+
+static void write_text(const char *path, const char *body, int mode) {
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, mode);
+    if (fd < 0) return;
+    (void)!write(fd, body, strlen(body));
+    close(fd);
+}
+
+/* The DHCP client is busybox's udhcpc with a ten-line script: the tool
+   already exists in the initramfs, and what it lacks is exactly the script
+   that turns a lease into an address. */
+static void net_configure(const char *ifname) {
+    static const char SCRIPT[] =
+        "#!/bin/sh\n"
+        "case \"$1\" in\n"
+        "deconfig) ip link set \"$interface\" up ;;\n"
+        "bound|renew)\n"
+        "  ip addr flush dev \"$interface\"\n"
+        "  ip addr add \"$ip/${mask:-24}\" dev \"$interface\"\n"
+        "  if [ -n \"$router\" ]; then\n"
+        "    ip route del default 2>/dev/null\n"
+        "    ip route add default via \"$router\" dev \"$interface\"\n"
+        "  fi\n"
+        "  : > /etc/resolv.conf\n"
+        "  for d in $dns; do echo \"nameserver $d\" >> /etc/resolv.conf; done\n"
+        "  echo \"$ip ${mask:-24} ${router:-} ${dns:-}\" > /tmp/dhcp.lease\n"
+        "  ;;\n"
+        "esac\n";
+    write_text("/tmp/udhcpc.script", SCRIPT, 0755);
+
+    char cmd[256];
+    snprintf(cmd, sizeof cmd,
+             "/bin/busybox ip link set %s up 2>/dev/null; "
+             "/bin/busybox udhcpc -i %s -n -q -t 3 -T 1 -s /tmp/udhcpc.script "
+             ">/dev/null 2>&1", ifname, ifname);
+    (void)!system(cmd);
+
+    char lease[160] = "";
+    read_file("/tmp/dhcp.lease", lease, sizeof lease);
+    char ip[48] = "", mask[24] = "", router[48] = "", dns[80] = "";
+    if (lease[0]) sscanf(lease, "%47s %23s %47s %79s", ip, mask, router, dns);
+    if (ip[0]) {
+        snprintf(S.net, sizeof S.net, "%s · %s/%s · DHCP", ifname, ip, mask);
+        dbg("dhcp %s %s router %s dns %s\n", ifname, ip, router, dns);
+        return;
+    }
+
+    /* No answer.  The QEMU user network always lives at 10.0.2.0/24, so the
+       old fixed address still gets a live session there; on a real network
+       it simply does not route, which is honest. */
+    (void)!system("/bin/busybox ip addr add 10.0.2.15/24 dev eth0 2>/dev/null; "
+                  "/bin/busybox ip route add default via 10.0.2.2 2>/dev/null");
+    snprintf(S.net, sizeof S.net, "%s · 10.0.2.15/24 · 静态（DHCP 无应答）", ifname);
 }
 
 static void net_setup(void) {
-    int fd = open("/lib/e1000.ko", O_RDONLY);
-    if (fd >= 0) {
-        int r = (int)syscall(SYS_finit_module, fd, "", 0);
-        close(fd);
-        if (r < 0) { snprintf(S.net, sizeof S.net, "模块加载失败 (%d)", r); return; }
-        usleep(250000);
+    load_list(NIC_MODS);
+    usleep(200000);
+
+    char ifname[24] = "";
+    DIR *d = opendir("/sys/class/net");
+    if (d) {
+        struct dirent *e;
+        while ((e = readdir(d))) {
+            if (e->d_name[0] == '.' || !strcmp(e->d_name, "lo")) continue;
+            snprintf(ifname, sizeof ifname, "%.*s", (int)sizeof ifname - 1, e->d_name);
+            break;
+        }
+        closedir(d);
     }
-    /* no module file means the driver is built into the kernel */
-    if (access("/sys/class/net/eth0", F_OK) != 0) {
-        strcpy(S.net, "没有找到 eth0");
-        return;
-    }
-    (void)!system("/bin/busybox ip link set eth0 up 2>/dev/null");
-    (void)!system("/bin/busybox ip addr add 10.0.2.15/24 dev eth0 2>/dev/null");
-    (void)!system("/bin/busybox ip route add default via 10.0.2.2 2>/dev/null");
-    (void)!system("mkdir -p /etc && echo nameserver 10.0.2.3 > /etc/resolv.conf");
-    snprintf(S.net, sizeof S.net, "eth0 · 10.0.2.15 · 网关 10.0.2.2");
+    if (!ifname[0]) { strcpy(S.net, "没有找到网卡"); return; }
+    net_configure(ifname);
+}
+
+/* USB input: the Arch kernels build usbcore and the HID core in, but the
+   host controller and usbhid itself are modules.  Without them a laptop's
+   built-in keyboard is invisible and the machine looks bricked. */
+static void input_setup(void) {
+    load_list(INPUT_MODS);
+    usleep(180000);
 }
 
 /* ------------------------------------------------------------------ */
@@ -316,7 +420,7 @@ static void draw_splash(void) {
         icon_draw_center(dock_glyph[i], 28, ix + 20, dy + 31, rgb(255, 255, 255), 255);
     }
 
-    const char *hint = "按 I 安装到硬盘 · 按 P 组件目录 · 按其他键进入终端";
+    const char *hint = "I 安装 · P 组件 · X 图形会话 · 其他键进入终端";
     int hw = text_width(hint, &g_font_body);
     draw_text((g_fb.w - hw) / 2, g_fb.h - 28, hint, C_DIM, &g_font_body);
     fb_flush();
@@ -404,12 +508,21 @@ static int x_session(void) {
     mkdir("/var/lib", 0755);
     mkdir("/var/lib/xkb", 0755);
 
+    /* X has no udev here, so it cannot find its own keyboard.  Ask the
+       devices which nodes are which and hand the server a config that
+       names them.  No input devices means no way out of the session, so
+       leave the framebuffer desktop in charge instead. */
+    int ndev = xorg_write_conf("/tmp/xorg.conf");
+    dbg("x11: %d input devices\n", ndev);
+    if (ndev == 0) return 0;
+
     /* The screen belongs to X from here on, so the console stops claiming
        it: back to text mode, and graphics mode again when we return. */
     int tty = open("/dev/tty0", O_RDWR);
     if (tty >= 0) ioctl(tty, KDSETMODE, KD_TEXT);
 
     char *xargv[] = { "Xorg", ":0", "-nolisten", "tcp", "-keeptty",
+                      "-config", "/tmp/xorg.conf",
                       "-logfile", "/tmp/X.log", NULL };
     pid_t x = spawn_console("/usr/lib/xorg/Xorg", xargv, NULL);
     if (x < 0) return 0;
@@ -466,6 +579,8 @@ static int x_session(void) {
     kill(x, SIGTERM);
     waitpid(x, &st, 0);
     dbg("X session over (wm status %d)\n", st);
+    int want_install = access("/tmp/wm.install", F_OK) == 0;
+    if (want_install) unlink("/tmp/wm.install");
 
     /* the screen was X's for a while; take the framebuffer back */
     if (tty >= 0) {
@@ -474,7 +589,7 @@ static int x_session(void) {
         ioctl(tty, KDSETMODE, KD_GRAPHICS);
         close(tty);
     }
-    return 1;
+    return want_install ? 2 : 1;
 }
 
 static void handle_keys(int fd, Term *t, int *shift, int *ctrl, int *any, int active) {
@@ -496,7 +611,7 @@ static void handle_keys(int fd, Term *t, int *shift, int *ctrl, int *any, int ac
 int main(void) {
     setenv("TZ", "CST-8", 1);
     tzset();
-    sethostname("lyra", 4);
+    (void)!sethostname("lyra", 4);
     mkdir("/proc", 0555);
     mkdir("/sys", 0555);
     mkdir("/dev", 0755);
@@ -545,15 +660,13 @@ int main(void) {
                   "/var/lib/lyrapkg/index 2>/dev/null");
     dbg("info: %s / %s\n", S.kver, S.disp);
 
+    input_setup();
     int kbd = find_keyboard();
     dbg("keyboard fd=%d\n", kbd);
 
-    /* The Arch kernels keep psmouse as a module: without it the i8042 AUX
-       port exists but nothing is attached behind it.  Its probe takes a few
-       hundred milliseconds after finit_module returns, so ask, wait, ask
-       again instead of sleeping a number that will be wrong on slow boots.
-       The minimal kernel has psmouse built in and never needs this. */
-    load_mod("/lib/psmouse.ko");
+    /* Its probe takes a few hundred milliseconds after finit_module
+       returns, so ask, wait, ask again instead of sleeping a number that
+       will be wrong on slow boots. */
     int mouse = -1;
     for (int i = 0; i < 12 && mouse < 0; i++) {
         mouse = mouse_open();
@@ -587,10 +700,22 @@ int main(void) {
 
     /* the graphical desktop, if this disc carries one; whatever happens,
        the framebuffer desktop below is still there afterwards */
-    if (x_session()) {
+    int xr = x_session();
+    if (xr) {
+        /* The key that ended the session is still sitting in the input
+           queue; without this drain the desktop immediately reads it as
+           "open a shell" and the user lands in a terminal they did not
+           ask for. */
+        struct input_event ev;
+        while (read(kbd, &ev, sizeof ev) == (ssize_t)sizeof ev) { }
         draw_splash();
         fb_flush();
         if (mouse >= 0 && fb_cursor_x() < 0) fb_cursor_warp(g_fb.w / 2, g_fb.h / 2);
+    }
+    if (xr == 2) {
+        installer_run(kbd);
+        draw_splash();
+        fb_flush();
     }
 
     int shift = 0, ctrl = 0;
@@ -602,11 +727,11 @@ int main(void) {
 
     for (;;) {
         struct pollfd pfd[3];
-        int ki = -1, mi = -1, ti = -1, nfd = 0;
+        int ki = -1, mi = -1, nfd = 0;
         if (kbd >= 0) { ki = nfd; pfd[nfd].fd = kbd; pfd[nfd].events = POLLIN; nfd++; }
         if (mouse >= 0) { mi = nfd; pfd[nfd].fd = mouse; pfd[nfd].events = POLLIN; nfd++; }
         if (!splash && term.master >= 0) {
-            ti = nfd; pfd[nfd].fd = term.master; pfd[nfd].events = POLLIN; nfd++;
+            pfd[nfd].fd = term.master; pfd[nfd].events = POLLIN; nfd++;
         }
         int pr = poll(pfd, nfd, 60);
 
@@ -630,6 +755,16 @@ int main(void) {
                 }
                 if (key == KEY_P) {
                     store_run(kbd);
+                    draw_splash();
+                    fb_flush();
+                    continue;
+                }
+                if (key == KEY_X) {
+                    /* a session you cannot get back into is a one-way door;
+                       X exits with F1, this is the other side of it */
+                    draw_splash();
+                    fb_flush();
+                    (void)x_session();
                     draw_splash();
                     fb_flush();
                     continue;
