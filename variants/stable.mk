@@ -9,3 +9,5 @@ KERNEL_VERSION  := 6.18.63-2-lts
 KERNEL_FLAVOR   := Arch Linux linux-lts 6.18.63 · LTS 长期支持 · 预编译
 FONT_PROFILE    := full
 ISO_NAME        := lyra-stable.iso
+# 1 = carry the X11 layer (Xorg, xterm, the window manager)
+WITH_X11        := 1

@@ -42,6 +42,22 @@ cat > rootfs/etc/lyrapkg.conf <<EOS
 # the repository has moved.
 LYRAPKG_URL=http://10.0.2.2:8000
 EOS
+# The X11 layer, when the branch carries one: a server and a terminal that
+# are not ours, and the window manager that is.  Fetched by
+# tools/fetch-x11.sh; its absence is not an error, the framebuffer desktop
+# simply stays the only desktop.
+WITH_X11=$(V WITH_X11)
+if [ "$WITH_X11" = 1 ] && [ -d vendor/x11 ]; then
+    cp -a vendor/x11/. rootfs/
+    mkdir -p rootfs/etc/X11 rootfs/tmp rootfs/run
+    cp boot/xorg.conf rootfs/etc/X11/xorg.conf
+    make -s VARIANT="$VARIANT" wm
+    cp "build/$VARIANT/lyra-wm" rootfs/usr/bin/lyra-wm
+    chmod +x rootfs/usr/bin/xterm rootfs/usr/bin/xkbcomp rootfs/usr/bin/xeyes \
+             rootfs/usr/bin/lyra-wm rootfs/usr/lib/xorg/Xorg
+    echo "x11    : $(du -sh vendor/x11 | cut -f1) ($(find vendor/x11 -type f | wc -l) files)"
+fi
+
 if [ -n "$KMOD" ]; then cp "$KMOD" rootfs/lib/e1000.ko; fi
 # the pointer driver, when this branch's kernel ships it as a module
 [ -f "vendor/$BRANCH/psmouse.ko" ] && cp "vendor/$BRANCH/psmouse.ko" rootfs/lib/

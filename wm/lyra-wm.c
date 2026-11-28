@@ -186,7 +186,8 @@ static void draw_base(void) {
 
     /* the mark is gone from the wallpaper: a wordmark is enough */
     draw_text(86, 78, "Lyra", C_TEXTC, &g_font_brand);
-    draw_text(88, 146, "X11 会话 · 点图标启动 · F2 终端 · F3 恢复", C_DIMC, &g_font_body);
+    draw_text(88, 146, "X11 会话 · 点图标启动 · F2 终端 · F3 恢复 · F1 退出", C_DIMC,
+              &g_font_body);
 
     time_t now = time(NULL);
     struct tm *tm = localtime(&now);
@@ -945,6 +946,9 @@ static void handle(XEvent *ev) {
             spawn(term);
         } else if (k == XKeysymToKeycode(dpy, XK_F3)) {
             restore_last();
+        } else if (k == XKeysymToKeycode(dpy, XK_F1)) {
+            XCloseDisplay(dpy);
+            exit(0);
         }
         break;
     }
@@ -993,6 +997,10 @@ int main(void) {
     XGrabKey(dpy, XKeysymToKeycode(dpy, XK_F2), AnyModifier, root,
              True, GrabModeAsync, GrabModeAsync);
     XGrabKey(dpy, XKeysymToKeycode(dpy, XK_F3), AnyModifier, root,
+             True, GrabModeAsync, GrabModeAsync);
+    /* F1 hands the screen back to init, which puts the framebuffer
+       desktop up again.  A session has to have a way out. */
+    XGrabKey(dpy, XKeysymToKeycode(dpy, XK_F1), AnyModifier, root,
              True, GrabModeAsync, GrabModeAsync);
     cur = XCreateFontCursor(dpy, XC_left_ptr);
     XDefineCursor(dpy, root, cur);

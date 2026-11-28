@@ -1,6 +1,6 @@
 # Lyra
 
-> **0.1 预览版** · 2026-11-26
+> **0.1 预览版** · 2026-11-28
 >
 > 第一个公开版本，只在 QEMU 里验证过。驱动只覆盖 QEMU 的 e1000 网卡、IDE 磁盘
 > 和 PS/2 输入，网络是固定 IP、没有 DHCP——装到真实硬件上大概率看不到磁盘、
@@ -12,9 +12,9 @@
 
 | 分支 | 内核 | ISO | 定位 |
 |---|---|---|---|
-| `latest` | Linux **7.3.4**-arch1-1 · Arch 预编译 | 24.0 MB | 上游最新，新驱动新特性 |
-| `stable` | Linux **6.18.63**-2-lts · Arch 预编译 | 23.2 MB | LTS 长期支持，只收修复 |
-| `minimal` | Linux **6.18.63** · 自建 tinyconfig | **7.7 MB** | 自研桌面 + 组件目录 + 三种安装方式 |
+| `latest` | Linux **7.3.4**-arch1-1 · Arch 预编译 | 41.4 MB | 上游最新 + X11 桌面 |
+| `stable` | Linux **6.18.63**-2-lts · Arch 预编译 | 40.5 MB | LTS 长期支持 + X11 桌面 |
+| `minimal` | Linux **6.18.63** · 自建 tinyconfig | **7.7 MB** | 没有 X，纯自绘桌面 |
 
 三个分支共用同一份 `src/`，差异全部收在 `variants/*.mk` 的几行变量里：
 用哪个内核、e1000 是模块还是内建、编完整字库还是精简字库。
@@ -101,6 +101,8 @@ PS/2 这条路在两个地方不一样。自建的 minimal 内核把 i8042 和 p
 - 根窗口上画壁纸、时钟和 dock；点击 dock 的图标 fork 一个客户端出来
 - `F2` 开一个新终端，`F3` 把最后一个最小化的窗口叫回来；dock 最右边那格也可以
   （键盘比 QEMU 的相对鼠标可靠，调试时用它们）
+- `F1` 交出屏幕：窗口管理器退出，`init` 杀掉 X、切回 VT1、把 framebuffer 桌面
+  重画出来。一个会话必须有出口
 
 编译和别的目标分开，因为它是整棵树里唯一一个动态链接的二进制：
 
@@ -111,10 +113,61 @@ make wm        # build/minimal/lyra-wm
 它必须链 `libX11`，因此也就链上了 glibc。这是有意的取舍：**只有需要说 X 协议的
 那个进程付 libc 的账**，`init`、终端、安装器仍然是静态、无依赖的。
 
-> 现状：`shots/x11-wm.png` 是它在验证镜像里的样子——两个 xterm、Lyra 的标题栏、
-> 一个能点的 dock。ISO 还没有带上 X 的负载（Xorg + 驱动 + glibc 约 34 MB），下一步
-> 是把 `tools/fetch-x11.sh` 和登录后的交接写进构建。在那之前 `make wm` 只是编出
-> 一个能在任何 X 会话里运行的二进制。
+## 动起来
+
+X 没有动画这个概念：窗口要么在这儿，要么不在。所以这里的每段动画都是两种东西
+之一——对真实窗口做几何补间，或者以 60 Hz 重画 dock 那一条带子。没有合成器，
+没有离屏合成，一帧就是一次 `memcpy` 加一次只覆盖变化区域的 `XPutImage`。
+
+- **悬停放大**：光标离哪个图标近，哪个图标就长大，邻居按高斯衰减跟着长大一点，
+  并且被推开。这不是线性插值——是一个每帧衰减速度的弹簧，所以手指停下来的瞬间
+  图标会轻微过冲一点，再落回去
+- **启动跳跃**：客户端从 fork 到 map 要几百毫秒，这段时间 dock 上什么都不动会让人
+  以为没点上。图标在这段时间里上下跳三下，窗口一到就停
+- **从图标里长出来**：新窗口的 frame 一开始就是图标那么大，然后长到它该在的位置。
+  客户端只在最后被 resize 一次，中间由 frame 把它裁掉——一个在 260 ms 里被改二十次
+  大小的 xterm 会把整个动画时间花在重画字符网格上
+- **收进 dock**：黄灯不是隐藏，是缩成 dock 中心的一小块再消失；F3 或 dock 最右边
+  那格反向演一遍
+- **放大**：绿灯在 220 ms 内把 frame 推到 dock 上方的最大矩形，标题栏全程可见
+
+时间是用毫秒算的，不是帧数。慢机器上会少画几帧，但窗口该到的时候还是会到——
+这条是拿 QEMU 无 KVM 的 TCG 模式试出来的：按帧数算的补间在那里被拉长到了 900 ms。
+
+> `shots/x11-wm.png` 是光标停在 dock 第二个图标上的样子；`shots/x11-open.gif`
+> 是从点击到窗口长成的十二帧。
+
+## X11 怎么进到盘里
+
+`tools/fetch-x11.sh` 从清华/腾讯的 Ubuntu 24.04 池子里取 139 个 deb，解包之后
+**只保留那些二进制真正够得着的文件**：Xorg 与它的模块、`xterm`、`xkbcomp`、`xeyes`、
+`xkb` 键盘表、`X11/misc` 点阵字库，以及从这些 ELF 的 `NEEDED` 递归出来的共享库。
+解压后 35 MB，压进 initramfs 之后约 17 MB。
+
+清单是钉死的：**每个包都带 URL 和 sha256**。镜像池会往前滚——索引里写着
+`libc6 2.39-0ubuntu8.9`，池子里已经是 `8.12`，按名字装就是九个 404。钉住的清单
+一年后还能构建出同一棵树。
+
+```bash
+tools/fetch-x11.sh                 # -> vendor/x11/（不进 git）
+LYRA_DEB_CACHE=/path/to/debs tools/fetch-x11.sh   # 用现成的 deb 缓存
+```
+
+`vendor/x11/` 的布局直接就是目标根目录：库放在 `/lib/x86_64-linux-gnu`（initramfs
+里的 `/lib` 是真目录，装着内核模块，不能是 Ubuntu 那个指向 `/usr/lib` 的符号链接），
+`/lib64/ld-linux-x86-64.so.2` 手动指过去。
+
+登录之后 `init` 做的事：
+
+1. 把 `/dev/tty0` 从 `KD_GRAPHICS` 放回 `KD_TEXT`——控制台不松手，X 的那次 VT
+   切换就永远等不到
+2. fork `Xorg :0 -keeptty`，**等 `/tmp/.X11-unix/X0` 出现**，而不是睡固定秒数
+3. 从 `/tmp/X.log` 里读出 X 选了哪个 VT，自己切过去（X 不会替别人切）
+4. fork `lyra-wm`，等它退出；它退出就等于会话结束
+5. 切回 VT1、重新 `KD_GRAPHICS`、重画 framebuffer 桌面
+
+X 起不来的时候（没有 `vendor/x11`、或者服务器自己退了）这一段直接跳过，
+下面的 framebuffer 桌面照常工作——`minimal` 分支就是这么跑的。
 
 ## 组件：本体之外的一切
 
@@ -206,10 +259,14 @@ btrfs/xfs、绝大多数网卡驱动和文件系统。XZ 压缩，`CC_OPTIMIZE_F
 | 内核 | 17.4 MB | 16.5 MB | 2.3 MB |
 | init（静态，含字库、开机页和安装器） | 4.4 MB | 4.4 MB | 2.1 MB |
 | HTTPS 客户端（mbedTLS，静态） | – | – | 1.6 MB |
-| initramfs.cpio.gz | 4.0 MB | 3.9 MB | 2.8 MB |
-| 组件仓库（5 个包 + 索引） | – | – | 1.7 MB |
+| initramfs.cpio.gz（latest/stable 含 X11 层，解压 35 MB 压成 17 MB） | 21.3 MB | 21.3 MB | 2.8 MB |
+| 组件仓库（5 个包 + 索引） | 1.7 MB | 1.7 MB | 1.7 MB |
 | 安装器要写的 GRUB 组件 | 146 KB | 146 KB | 146 KB |
-| **ISO** | **24.0 MB** | **23.2 MB** | **7.7 MB** |
+| **ISO** | **41.4 MB** | **40.5 MB** | **7.7 MB** |
+
+X11 层让 latest 从 24 MB 长到 41 MB，这是"能跑别的软件"的价钱：一个 X 服务器、
+一个终端、一套 glibc。`minimal` 不带它，所以还是 7.7 MB——它证明下面那层从来没
+依赖过 X。
 
 minimal 的 init 只有 2.1 MB，是因为字库用了精简档：去掉 24px 标题字库（1.6 MB），
 正文从 GB2312 全集 7544 字收到一级 4536 字（0.8 MB），标题回落到 16px。
@@ -243,6 +300,7 @@ SHA256 不会相同——内容是一样的，只有时间戳不同。
 首次构建需要准备内核（`vendor/` 不进 git）：
 
 ```bash
+tools/fetch-x11.sh                     # 拉 X11 层（latest / stable 需要）
 tools/fetch-kernels.sh                 # 下载 latest / stable 的 Arch 内核包
 KSRC=/path/to/linux-6.18.63 tools/build-kernel.sh   # 编 minimal 内核
 tools/build-components.sh              # 编 5 个组件，生成 repo/
@@ -369,7 +427,9 @@ minimal lyra:/# head -c 15 /tmp/a
 
 截图在 `shots/`：开机 logo `boot.png`、缩小左滑的中途 `boot-handoff.png`、
 登录页 `login.png` 与输入密码后的 `login-typed.png`，
-三个分支的桌面 `latest.png`、`stable.png`、`minimal.png`，标志的 1× 与放大
+framebuffer 桌面（`minimal` 登录后就是它，`latest`/`stable` 按 `F1` 退出 X 后回到它）
+`latest.png`、`stable.png`、`minimal.png`；X 桌面 `x11-desktop.png`，dock 上的
+放大 `x11-wm.png`，窗口从图标长出来的十二帧 `x11-open.gif`，标志的 1× 与放大
 `logo-closeup.png`，安装器的四步 `install-pick.png`、`install-confirm.png`、
 `install-progress.png`、`install-done.png`，装好后从硬盘启动的 `install-boot.png`，
 网络实测 `minimal-net.png`，HTTPS 实测 `minimal-https.png`，以及 GRUB 菜单
@@ -414,8 +474,13 @@ minimal lyra:/# head -c 15 /tmp/a
 - `minimal` 的 HTTPS 不校验证书：没有 CA store，和 busybox 的取舍一样；也没有浏览器，
   `wget` 能拿到 https 页面，但"用浏览器上网"要求另一套东西
 - 登录页不校验密码：没有用户系统，回车即进；`Esc` 清空输入
-- 鼠标指针能移动，但还没有可点的目标：安装器按 `I`、组件目录按 `P`，dock 上的
-  图标只是图标
+- X 只在 `latest` / `stable` 上：`minimal` 不带 X11 层，登录后直接是 framebuffer
+  桌面和终端
+- `xorg.conf` 把输入设备写死成 `/dev/input/event1`（键盘）和 `event2`（鼠标）：
+  没有 udev，X 自己发现不了设备。换机器要改这两行
+- X 在 VT2 上，`F1` 退出会话后切回 VT1；两个 VT 之间没有别的切换方式
+  （`Ctrl+Alt+F2` 这类组合键没有配置）
+- 合成器、窗口阴影、透明：都没有。SHAPE 只能让窗口不是矩形，不能让它半透明
 - GRUB 菜单默认隐藏（`timeout_style=hidden`），开机时按住 Shift 才出现
 
 ## 许可
@@ -436,15 +501,19 @@ lyra/
 │   ├── keymap.c        US 键位表（终端与登录框共用）
 │   ├── store.c         组件目录页（P 键）
 │   └── lyrapkg          命令行组件安装器（装进 /bin）
-├── variants/           三个分支的变量：内核、字体档、ISO 名
-├── boot/grub/          grub.cfg 模板（@TITLE@ 由构建替换）
+├── wm/lyra-wm.c        窗口管理器：唯一动态链接的二进制，链 libX11
+├── variants/           三个分支的变量：内核、字体档、是否带 X11、ISO 名
+├── boot/
+│   ├── grub/           grub.cfg 模板（@TITLE@ 由构建替换）
+│   └── xorg.conf       给没有 udev 的机器写死的 X 配置
 ├── vendor/             预编译内核与模块（fetch-kernels.sh 获取）
 │   ├── latest/         vmlinuz + e1000.ko（7.3.4）
 │   ├── stable/         vmlinuz + e1000.ko（6.18.63-lts）
 │   └── minimal/        bzImage（自建）
 ├── repo/               组件仓库：index + pkgs/*.tar.gz（build-components.sh 生成）
 ├── tools/              build.sh / build-kernel.sh / build-components.sh
-│                       fetch-kernels.sh / run.sh / shot.sh
+│                       fetch-kernels.sh / fetch-x11.sh / run.sh / shot.sh
+│                       x11-pkgs.txt 是钉死 URL 与 sha256 的 deb 清单
 │                       build.sh 还会用 grub-mkimage 生成安装器要写的 core.img
 ├── shots/              实测截图
 ├── LICENSE             MIT（Lyra 自己的代码）

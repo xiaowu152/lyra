@@ -365,6 +365,118 @@ static int find_keyboard(void) {
     return -1;
 }
 
+/* ------------------------------------------------------------------ */
+/* the X session                                                       */
+/* ------------------------------------------------------------------ */
+/* X is a layer, not a foundation.  Everything below still works without
+   it, and that is what is left when the server is not on the disc or
+   refuses to start.  F1 in the window manager ends the session and drops
+   back to the framebuffer desktop. */
+static pid_t spawn_console(const char *path, char *const argv[], const char *errlog) {
+    pid_t p = fork();
+    if (p == 0) {
+        setsid();
+        /* Xorg wants a tty; give it the one init has been drawing on */
+        int fd = open("/dev/tty0", O_RDWR);
+        if (fd >= 0) { dup2(fd, 0); dup2(fd, 1); dup2(fd, 2); }
+        /* init has never needed DISPLAY; everything X does */
+        setenv("DISPLAY", ":0", 1);
+        if (errlog) {
+            int ef = open(errlog, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+            if (ef >= 0) { dup2(ef, 2); if (ef > 2) close(ef); }
+        }
+        execv(path, argv);
+        _exit(127);
+    }
+    return p;
+}
+
+static int x_session(void) {
+    if (access("/usr/lib/xorg/Xorg", X_OK) != 0) return 0;
+    if (access("/usr/bin/lyra-wm", X_OK) != 0) return 0;
+
+    /* the server wants a socket directory, a place for compiled keymaps
+       and a run directory; nothing in this initramfs has ever created one */
+    mkdir("/tmp", 0777);
+    mkdir("/tmp/.X11-unix", 0777);
+    mkdir("/run", 0755);
+    mkdir("/var", 0755);
+    mkdir("/var/lib", 0755);
+    mkdir("/var/lib/xkb", 0755);
+
+    /* The screen belongs to X from here on, so the console stops claiming
+       it: back to text mode, and graphics mode again when we return. */
+    int tty = open("/dev/tty0", O_RDWR);
+    if (tty >= 0) ioctl(tty, KDSETMODE, KD_TEXT);
+
+    char *xargv[] = { "Xorg", ":0", "-nolisten", "tcp", "-keeptty",
+                      "-logfile", "/tmp/X.log", NULL };
+    pid_t x = spawn_console("/usr/lib/xorg/Xorg", xargv, NULL);
+    if (x < 0) return 0;
+
+    /* wait for the socket rather than for a number of seconds: a fast
+       machine should not stare at a still frame for four of them */
+    int up = 0;
+    for (int i = 0; i < 400; i++) {          /* 20 s: a cold server is slow */
+        if (access("/tmp/.X11-unix/X0", F_OK) == 0) { up = 1; break; }
+        int st;
+        if (waitpid(x, &st, WNOHANG) == x) {
+            dbg("Xorg exited before the socket: %d\n", st);
+            (void)!system("tail -n 24 /tmp/X.log > /dev/console 2>&1");
+            return 0;
+        }
+        usleep(50000);
+    }
+    if (!up) {
+        kill(x, SIGTERM);
+        waitpid(x, NULL, 0);
+        dbg("X did not come up\n");
+        (void)!system("tail -n 24 /tmp/X.log > /dev/console 2>&1");
+        return 0;
+    }
+    dbg("X is up\n");
+
+    /* X picks a VT of its own, and it is not the one the console is on.
+       Follow it there, or the screen keeps showing our desktop while the
+       server draws into a VT nobody is looking at. */
+    int vtno = 2;
+    FILE *lg = fopen("/tmp/X.log", "r");
+    if (lg) {
+        char line[256];
+        while (fgets(line, sizeof line, lg))
+            if (sscanf(line, "(%*[^)]) using VT number %d", &vtno) == 1) break;
+        fclose(lg);
+    }
+    if (tty >= 0 && vtno > 1) {
+        ioctl(tty, VT_ACTIVATE, vtno);
+        ioctl(tty, VT_WAITACTIVE, vtno);
+    }
+    dbg("X on VT %d\n", vtno);
+
+    char *wargv[] = { "lyra-wm", NULL };
+    pid_t w = spawn_console("/usr/bin/lyra-wm", wargv, "/tmp/wm.log");
+    if (w < 0) {
+        kill(x, SIGTERM);
+        waitpid(x, NULL, 0);
+        return 0;
+    }
+
+    int st;
+    waitpid(w, &st, 0);
+    kill(x, SIGTERM);
+    waitpid(x, &st, 0);
+    dbg("X session over (wm status %d)\n", st);
+
+    /* the screen was X's for a while; take the framebuffer back */
+    if (tty >= 0) {
+        ioctl(tty, VT_ACTIVATE, 1);
+        ioctl(tty, VT_WAITACTIVE, 1);
+        ioctl(tty, KDSETMODE, KD_GRAPHICS);
+        close(tty);
+    }
+    return 1;
+}
+
 static void handle_keys(int fd, Term *t, int *shift, int *ctrl, int *any, int active) {
     struct input_event ev;
     while (read(fd, &ev, sizeof ev) == (ssize_t)sizeof ev) {
@@ -472,6 +584,14 @@ int main(void) {
     dbg("splash drawn\n");
     boot_reveal();
     dbg("desktop revealed\n");
+
+    /* the graphical desktop, if this disc carries one; whatever happens,
+       the framebuffer desktop below is still there afterwards */
+    if (x_session()) {
+        draw_splash();
+        fb_flush();
+        if (mouse >= 0 && fb_cursor_x() < 0) fb_cursor_warp(g_fb.w / 2, g_fb.h / 2);
+    }
 
     int shift = 0, ctrl = 0;
     int splash = 1;
