@@ -12,9 +12,9 @@
 
 | 分支 | 内核 | ISO | 定位 |
 |---|---|---|---|
-| `latest` | Linux **7.3.6**-arch1-1 · Arch 预编译 | 42.9 MB | 上游最新 + X11 桌面 |
-| `stable` | Linux **6.18.65**-1-lts · Arch 预编译 | 42.0 MB | LTS 长期支持 + X11 桌面 |
-| `minimal` | Linux **6.18.63** · 自建 tinyconfig，SMP | **8.8 MB** | 没有 X，纯自绘桌面 |
+| `latest` | Linux **7.3.6**-arch1-1 · Arch 预编译 | 43.4 MB | 上游最新 + X11 桌面 |
+| `stable` | Linux **6.18.65**-1-lts · Arch 预编译 | 42.5 MB | LTS 长期支持 + X11 桌面 |
+| `minimal` | Linux **6.18.63** · 自建 tinyconfig，SMP | **9.2 MB** | 没有 X，纯自绘桌面 |
 
 三个分支共用同一份 `src/`，差异全部收在 `variants/*.mk` 的几行变量里：
 用哪个内核、带不带模块和 X11 层、编完整字库还是精简字库。
@@ -26,7 +26,7 @@
 该装的东西就装，该花的内存就花。
 
 `minimal` 因此从"最小可运行"变成"自带桌面的系统本体"：启动页、终端、安装器、
-HTTPS 客户端，加上下面这套组件机制。8.8 MB 的 ISO 里系统本体只占 7 MB，
+HTTPS 客户端，加上下面这套组件机制。9.2 MB 的 ISO 里系统本体只占 7 MB，
 剩下 1.7 MB 是可选组件的仓库。
 
 ## 开机这几秒
@@ -310,8 +310,9 @@ btrfs/xfs、绝大多数网卡驱动和文件系统。XZ 压缩，`CC_OPTIMIZE_F
 | HTTPS 客户端（mbedTLS，静态） | – | – | 1.8 MB |
 | initramfs.cpio.gz（latest/stable 含 X11 层，解压 35 MB 压成 17 MB） | 22.8 MB | 22.8 MB | 3.2 MB |
 | 组件仓库（5 个包 + 索引） | 1.7 MB | 1.7 MB | 1.7 MB |
-| 安装器要写的 GRUB 组件 | 146 KB | 146 KB | 146 KB |
-| **ISO** | **42.9 MB** | **41.9 MB** | **8.8 MB** |
+| 安装器要写的 GRUB 组件 | 177 KB | 177 KB | 177 KB |
+| GRUB 主题（位图 + 三号字体） | 0.4 MB | 0.4 MB | 0.4 MB |
+| **ISO** | **43.4 MB** | **42.5 MB** | **9.2 MB** |
 
 X11 层让 latest 从 24 MB 长到 43 MB，这是"能跑别的软件"的价钱：一个 X 服务器、
 一个终端、一套 glibc。模块再加 4.7 MB——NVMe、USB 存储和三种真实网卡，换的是
