@@ -7,7 +7,8 @@
 # Bitmaps come from tools/gen-grub-theme.py; the two .pf2 fonts are built by
 # tools/build.sh with grub-mkfont and must be loadfont'ed before this file.
 #
-# @TITLE@ and @KERNEL@ are replaced at build time.
+# @KERNEL@ is replaced at build time; the title is deliberately just "Lyra" -
+# the branch name lives in the menu entry.
 
 title-text: ""
 desktop-image: "background.png"
