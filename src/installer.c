@@ -538,6 +538,56 @@ static int copy_file(const char *src, const char *dst, int step) {
     return err ? -1 : 0;
 }
 
+/* The theme is a directory of small files; copying it is not worth a
+   progress step of its own, so these two helpers stay quiet.  A failure
+   here is not fatal: the disk simply boots with the text menu. */
+static int copy_plain(const char *src, const char *dst) {
+    int in = open(src, O_RDONLY);
+    if (in < 0) return -1;
+    int out = open(dst, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (out < 0) { close(in); return -1; }
+    char buf[65536];
+    int err = 0;
+    ssize_t n;
+    while ((n = read(in, buf, sizeof buf)) > 0) {
+        ssize_t off = 0;
+        while (off < n) {
+            ssize_t w = write(out, buf + off, n - off);
+            if (w <= 0) { err = 1; break; }
+            off += w;
+        }
+        if (err) break;
+    }
+    if (n < 0) err = 1;
+    if (fsync(out) != 0) err = 1;
+    close(in);
+    close(out);
+    return err ? -1 : 0;
+}
+
+static int copy_tree(const char *src, const char *dst) {
+    if (mkdir(dst, 0755) != 0 && errno != EEXIST) return -1;
+    DIR *dp = opendir(src);
+    if (!dp) return -1;
+    struct dirent *de;
+    int err = 0;
+    while ((de = readdir(dp)) != NULL) {
+        if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
+        char s[512], d[512];
+        snprintf(s, sizeof s, "%s/%s", src, de->d_name);
+        snprintf(d, sizeof d, "%s/%s", dst, de->d_name);
+        struct stat st;
+        if (stat(s, &st) != 0) { err = 1; break; }
+        if (S_ISDIR(st.st_mode)) {
+            if (copy_tree(s, d) != 0) { err = 1; break; }
+        } else if (S_ISREG(st.st_mode)) {
+            if (copy_plain(s, d) != 0) { err = 1; break; }
+        }
+    }
+    closedir(dp);
+    return err ? -1 : 0;
+}
+
 /* Build the second initramfs: the selected components, plus the catalogue
    itself so the installed system can still show the list.  Pocket installs
    carry the catalogue only - nothing is installed, but the page is there. */
@@ -666,6 +716,14 @@ static int install(const char *src_dir) {
 
     /* ---- 6. grub.cfg ---- */
     set_step(5, 1, -1);
+    /* The skin travels with the disk.  It is 384 KB and makes the installed
+       menu look like the disc's; if the copy fails the config below simply
+       omits the theme lines and GRUB falls back to its text menu. */
+    int have_theme = 0;
+    snprintf(s, sizeof s, "%s/boot/grub/themes/lyra", src_dir);
+    snprintf(d, sizeof d, "%s/boot/grub/themes/lyra", MOUNT_DST);
+    if (access(s, R_OK) == 0 && copy_tree(s, d) == 0) have_theme = 1;
+
     snprintf(d, sizeof d, "%s/boot/grub/grub.cfg", MOUNT_DST);
     int fd = open(d, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0) {
@@ -673,19 +731,30 @@ static int install(const char *src_dir) {
         umount(MOUNT_DST);
         return -1;
     }
-    char cfg[640];
+    const char *theme_cfg = have_theme ?
+        "insmod all_video\n"
+        "insmod gfxterm\n"
+        "insmod gfxmenu\n"
+        "insmod png\n"
+        "set gfxmode=1024x768x32\n"
+        "terminal_output gfxterm\n"
+        "loadfont /boot/grub/themes/lyra/lyra-title.pf2\n"
+        "loadfont /boot/grub/themes/lyra/lyra-item.pf2\n"
+        "loadfont /boot/grub/themes/lyra/lyra-small.pf2\n"
+        "set theme=/boot/grub/themes/lyra/theme.txt\n" : "";
+    char cfg[1024];
     snprintf(cfg, sizeof cfg,
         "set timeout=2\n"
         "set timeout_style=menu\n"
         "set default=0\n"
+        "%s"
         "menuentry \"Lyra 1.0\" {\n"
-        "    insmod all_video\n"
-        "    set gfxmode=1024x768x32\n"
         "    set gfxpayload=1024x768x32\n"
         "    linux /boot/vmlinuz console=ttyS0,115200 quiet loglevel=3"
         " vt.global_cursor_default=0\n"
         "    initrd /boot/initramfs.cpio.gz%s%s\n"
         "}\n",
+        theme_cfg,
         g_have_user ? " /boot/user.cpio.gz" : "",
         g_have_comp ? " /boot/components.cpio.gz" : "");
     if (write(fd, cfg, strlen(cfg)) != (ssize_t)strlen(cfg)) {

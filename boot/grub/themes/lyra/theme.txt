@@ -1,0 +1,71 @@
+# Lyra 1.0 — GRUB theme
+#
+# Same palette as src/boot.c: #080a12 to #111626, accent #589cf0.  The mark
+# is the rounded tile with an L cut into it, so GRUB, the boot logo and the
+# login page read as one system.
+#
+# Bitmaps come from tools/gen-grub-theme.py; the two .pf2 fonts are built by
+# tools/build.sh with grub-mkfont and must be loadfont'ed before this file.
+#
+# @TITLE@ and @KERNEL@ are replaced at build time.
+
+title-text: ""
+desktop-image: "background.png"
+desktop-image-scale-method: "stretch"
+desktop-color: "#080a12"
+terminal-font: "Lyra Small Regular 13"
+
++ image {
+    file = "mark.png"
+    left = 452
+    top = 190
+    width = 120
+    height = 120
+}
+
++ label {
+    left = 0
+    top = 326
+    width = 1024
+    height = 52
+    align = "center"
+    font = "Lyra Display Bold 36"
+    color = "#e8eefa"
+    text = "Lyra"
+}
+
++ label {
+    left = 0
+    top = 378
+    width = 1024
+    height = 20
+    align = "center"
+    font = "Lyra Small Regular 13"
+    color = "#6f7c98"
+    text = "Linux @KERNEL@"
+}
+
++ boot_menu {
+    left = 362
+    top = 440
+    width = 300
+    height = 52
+    item_font = "Lyra Menu Regular 20"
+    item_color = "#8f9bb3"
+    selected_item_color = "#ffffff"
+    item_height = 52
+    item_padding = 22
+    item_spacing = 0
+    selected_item_pixmap_style = "select_*.png"
+}
+
++ progress_bar {
+    id = "__timeout__"
+    left = 412
+    top = 690
+    width = 200
+    height = 2
+    fg_color = "#589cf0"
+    bg_color = "#202940"
+    border_color = "#202940"
+}
