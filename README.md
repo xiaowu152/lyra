@@ -29,13 +29,14 @@
 HTTPS 客户端，加上下面这套组件机制。8.8 MB 的 ISO 里系统本体只占 7 MB，
 剩下 1.7 MB 是可选组件的仓库。
 
-## 开机这一秒
+## 开机这几秒
 
-按下电源之后，屏幕上不该出现任何一行字。Lyra 的顺序是这样：
+按下电源之后，先看到的是一个安静的菜单：mark、`Lyra 1.0`、一个条目，
+两秒后自己进系统。再往后屏幕上不该出现任何一行字：
 
 | 阶段 | 时间 | 屏幕上 |
 |---|---|---|
-| GRUB 静默等待 | 1 s | 黑；按住 Shift 才出菜单 |
+| GRUB 菜单 | 2 s | 深色底、居中的 mark，倒计时结束自动启动 |
 | 内核启动 | 1.1 s | 黑（`quiet loglevel=3`，日志只进 kmsg 和串口） |
 | logo | 1.1 s 起 | 先出 logo，再去找磁盘、配网卡 |
 | 停顿 | 0.42 s | 只有 logo；没有进度条，也没有字 |
@@ -50,11 +51,17 @@ HTTPS 客户端，加上下面这套组件机制。8.8 MB 的 ISO 里系统本�
 宽仍然像一页纸，而不是马赛克。动画 30 fps，最后 40% 才开始淡出——先变小，
 再消失，不是直接透明掉。
 
-登录页不校验密码，回车就进。这一版还没有用户系统，它存在的意义是把"开机"
-和"用系统"分成两件事；真要密码，得先有 `/etc/shadow` 和一套 PAM 之类的东西，
-那是另一个量级的工程。
+GRUB 也换上了同一套视觉：深色渐变、居中的 mark、一行 `Lyra 1.0 (latest)`，
+和开机 logo 是同一个图形。主题在 `boot/grub/themes/lyra`，由
+`tools/gen-grub-theme.py` 生成位图，字体在构建时用 `grub-mkfont` 现切，
+所以每个分支显示的内核版本都是自己的。装到硬盘时安装器会把目录一起复制过去，
+光盘和硬盘的菜单长得一样。
 
-从加电到能敲键盘，QEMU 里大约 4 秒：固件和 GRUB 占了两秒，内核一秒，剩下的
+登录页首次启动要求设置密码，之后每次开机都要校验。`/etc/lyra/shadow` 里存的
+是 `sha256("lyra:" + 密码)` 的十六进制，比较走常数时间；没有 PAM，也不需要——
+这一层只回答"是不是同一个人"。
+
+从加电到能敲键盘，QEMU 里大约 5 秒：固件一秒，GRUB 菜单两秒，内核一秒，剩下的
 就是这段动画。
 
 录屏在 `shots/boot.mp4`：1024×768、60 fps、4.35 秒、没有声音。它比看起来难拍——
@@ -318,7 +325,9 @@ minimal 的 init 只有 2.7 MB，是因为字库用了精简档：去掉 24px �
 多出来的 1.6 MB 是 HTTPS：busybox 1.36 的 TLS 只到 TLS 1.2，而且它那条 ECDHE/X25519
 路径跟现在的服务器握不上手（对端直接回 `alert 20: bad_record_mac`），所以 `https://`
 交给 `src/https.c`——自己写 DNS、mbedTLS 做握手，1.6 MB，比静态 OpenSSL 的 6.2 MB 小。
-另外 GRUB 只装菜单真正用到的模块——不带 `unicode.pf2`（2.4 MB）、不带 EFI 镜像。
+另外 GRUB 只装菜单真正用到的模块——不带 `unicode.pf2`（2.4 MB）、不带 EFI 镜像；
+自己的三号字体是构建时切的，加起来不到 15 KB。主题位图约 340 KB，桌面和安装器
+都从同一份 `boot/grub/themes/lyra` 取。
 最后加的 1.7 MB 是组件仓库：它本来可以只在网上，但带上之后一张盘就能离线装全部组件，
 这笔买卖在"体验优先"的前提下很划算。
 
@@ -397,8 +406,8 @@ ISO 里带图形安装器，启动页按 **I** 进入。不依赖 grub-install�
 | 位置 | 内容 |
 |---|---|
 | LBA 0 | GRUB `boot.img`（前 446 字节）+ 自己拼的 MBR 分区表 |
-| LBA 1..284 | `core.img`，内嵌 `biosdisk/part_msdos/ext2/normal/linux/all_video`，prefix 固定 `(hd0,msdos1)/boot/grub` |
-| LBA 2048.. | ext2 分区，装 `/boot/vmlinuz`、`/boot/initramfs.cpio.gz`、`/boot/components.cpio.gz`、`/boot/grub/grub.cfg` |
+| LBA 1..346 | `core.img`，内嵌 `biosdisk/part_msdos/ext2/normal/linux/all_video/gfxterm/gfxmenu/png/font`，prefix 固定 `(hd0,msdos1)/boot/grub` |
+| LBA 2048.. | ext2 分区，装 `/boot/vmlinuz`、`/boot/initramfs.cpio.gz`、可选组件与用户 initramfs、`/boot/grub/themes/lyra/`、`/boot/grub/grub.cfg` |
 
 `core.img` 是构建时 `grub-mkimage` 生成的，模块全内嵌——装好的盘上没有
 `/boot/grub/i386-pc` 目录，只有一个配置文件，所以运行时不能再加载模块。
@@ -490,7 +499,7 @@ minimal lyra:/# head -c 15 /tmp/a
 组件目录 `store.png`、装好之后的 `store-installed.png`、安装方式页 `install-mode.png`、
 便携安装后的硬盘系统 `install-portable-boot.png`。
 
-截图在 `shots/`：开机 logo `boot.png`、缩小左滑的中途 `boot-handoff.png`、
+截图在 `shots/`：GRUB 菜单 `grub-theme.png`、开机 logo `boot.png`、缩小左滑的中途 `boot-handoff.png`、
 登录页（首次启动是「设置密码」）`login.png`、输入中的 `login-typed.png`、
 终端里的中文 `terminal-cjk.png`，
 framebuffer 桌面（`minimal` 登录后就是它，`latest`/`stable` 按 `F1` 退出 X 后回到它）
@@ -498,8 +507,8 @@ framebuffer 桌面（`minimal` 登录后就是它，`latest`/`stable` 按 `F1` �
 放大 `x11-wm.png`，窗口从图标长出来的十二帧 `x11-open.gif`，标志的 1× 与放大
 `logo-closeup.png`，安装器的四步 `install-pick.png`、`install-confirm.png`、
 `install-progress.png`、`install-done.png`，装好后从硬盘启动的 `install-boot.png`，
-网络实测 `minimal-net.png`，HTTPS 实测 `minimal-https.png`，以及 GRUB 菜单
-`grub-latest.png` 等三张。
+网络实测 `minimal-net.png`，HTTPS 实测 `minimal-https.png`，以及带主题的 GRUB 菜单
+`grub-theme.png`。
 
 ## 一个踩过的坑
 
@@ -569,7 +578,7 @@ lyra/
 │   └── lyrapkg          命令行组件安装器（装进 /bin）
 ├── wm/lyra-wm.c        窗口管理器：唯一动态链接的二进制，链 libX11
 ├── variants/           三个分支的变量：内核、字体档、是否带 X11、ISO 名
-├── boot/grub/          grub.cfg 模板（@TITLE@ 由构建替换）
+├── boot/grub/          grub.cfg 模板（@TITLE@ 由构建替换）与 themes/lyra 皮肤
 ├── vendor/             预编译内核与模块（fetch-kernels.sh 获取）
 │   ├── latest/         vmlinuz + 25 个模块（7.3.6）
 │   ├── stable/         vmlinuz + 26 个模块（6.18.65-lts）
