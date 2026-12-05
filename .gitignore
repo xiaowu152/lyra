@@ -16,3 +16,6 @@ repo/
 
 # release artifacts
 dist/
+
+# Secure Boot private key: generate with tools/gen-keys.sh
+keys/*.key

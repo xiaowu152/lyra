@@ -161,12 +161,58 @@ grub-mkimage -O i386-pc -o iso/boot/grub/core.img     -p '(hd0,msdos1)/boot/grub
 cp /usr/lib/grub/i386-pc/boot.img iso/boot/grub/boot.img
 echo "core   : $(stat -c%s iso/boot/grub/core.img) bytes"
 
-# Only the modules the menu actually needs: no unicode.pf2 (2.4 MB), no
-# locales, no EFI image.  The theme's own fonts ride in /boot/grub/themes.
-grub-mkrescue -o "$ISO_NAME" iso \
-    --fonts="" --locales="" --themes="" \
-    --install-modules="normal linux echo all_video gfxterm gfxmenu png font iso9660 biosdisk part_msdos search configfile test" \
-    >/dev/null 2>&1
+# ---- the disc boots two ways -----------------------------------------
+# BIOS: a 107 KB El Torito image that finds /boot/grub on the ISO9660.
+printf 'set root=(cd)\nset prefix=(cd)/boot/grub\nnormal\n' > build/early.cfg
+grub-mkimage -O i386-pc-eltorito -p /boot/grub -c build/early.cfg \
+    -o iso/boot/grub/eltorito.img biosdisk iso9660 normal \
+    all_video gfxterm gfxmenu png font part_msdos search configfile test echo linux boot
+
+# UEFI: Microsoft-signed shim -> Canonical-signed GRUB -> our signed kernel.
+# The shim is the one piece we cannot sign: firmware trusts Microsoft's UEFI
+# CA, that CA signs Ubuntu's shim, and the shim's vendor certificate accepts
+# Canonical's grubx64.efi.  Lyra signs the kernel with keys/lyra.key; that
+# certificate has to be enrolled once (firmware db or MOK) before Secure Boot
+# lets it through.  Without vendor/efi the disc stays BIOS-only.
+if [ -d vendor/efi ] && [ -f keys/lyra.key ] && [ -f keys/lyra.cer ]; then
+    sbsign --key keys/lyra.key --cert keys/lyra.crt \
+        --output iso/boot/vmlinuz "$KIMG" 2>/dev/null \
+        || { echo "warn   : $KIMG has no PE header - signed kernel skipped"; \
+             cp "$KIMG" iso/boot/vmlinuz; }
+
+    rm -rf build/esp build/efi.img
+    mkdir -p build/esp/EFI/BOOT build/esp/EFI/ubuntu
+    cp vendor/efi/BOOTX64.EFI build/esp/EFI/BOOT/BOOTX64.EFI
+    cp vendor/efi/grubx64.efi  build/esp/EFI/BOOT/grubx64.efi
+    cp vendor/efi/mmx64.efi    build/esp/EFI/BOOT/mmx64.efi
+    cp keys/lyra.cer           build/esp/EFI/BOOT/lyra.cer
+    cat > build/esp/EFI/ubuntu/grub.cfg <<'GRUBCFG'
+search --file --set=root /boot/grub/grub.cfg
+set prefix=($root)/boot/grub
+configfile ($root)/boot/grub/grub.cfg
+GRUBCFG
+    # Canonical's GRUB has prefix (cd0)/EFI/ubuntu, so the copy on the
+    # ISO9660 root is the one that actually runs; the ESP copy is there for
+    # a future disk install.
+    mkdir -p iso/EFI/ubuntu
+    cp build/esp/EFI/ubuntu/grub.cfg iso/EFI/ubuntu/grub.cfg
+    cp keys/lyra.cer iso/lyra.cer
+    mkfs.vfat -F 16 -s 2 -n LYRAEFI -C build/efi.img 8192 >/dev/null
+    mcopy -s -i build/efi.img build/esp/EFI ::/
+    cp build/efi.img iso/efi.img
+    echo "efi    : shim(MS) + grub(Canonical) + kernel(Lyra), $(stat -c%s build/efi.img) bytes ESP"
+else
+    echo "warn   : vendor/efi or keys/ missing - building a BIOS-only disc"
+fi
+
+# -b/-efi-boot replace grub-mkrescue: it insists on building its own EFI
+# image, and that image would be an unsigned GRUB instead of the shim chain.
+xorriso -as mkisofs -graft-points \
+    -b boot/grub/eltorito.img -no-emul-boot -boot-load-size 4 -boot-info-table \
+    --grub2-boot-info --grub2-mbr /usr/lib/grub/i386-pc/boot_hybrid.img \
+    --efi-boot efi.img -efi-boot-part --efi-boot-image \
+    --protective-msdos-label -o "$ISO_NAME" -r iso \
+    --sort-weight 0 / --sort-weight 1 /boot >/dev/null
 
 echo "branch : $BRANCH"
 echo "kernel : $KIMG ($(stat -c%s "$KIMG") bytes)"
