@@ -12,9 +12,9 @@
 
 | 分支 | 内核 | ISO | 定位 |
 |---|---|---|---|
-| `latest` | Linux **7.3.6**-arch1-1 · Arch 预编译 | 43.4 MB | 上游最新 + X11 桌面 |
-| `stable` | Linux **6.18.65**-1-lts · Arch 预编译 | 42.5 MB | LTS 长期支持 + X11 桌面 |
-| `minimal` | Linux **6.18.63** · 自建 tinyconfig，SMP | **9.2 MB** | 没有 X，纯自绘桌面 |
+| `latest` | Linux **7.3.6**-arch1-1 · Arch 预编译 | 51.5 MB | 上游最新 + X11 桌面 |
+| `stable` | Linux **6.18.65**-1-lts · Arch 预编译 | 50.6 MB | LTS 长期支持 + X11 桌面 |
+| `minimal` | Linux **6.18.63** · 自建 tinyconfig，SMP | **17.4 MB** | 没有 X，纯自绘桌面 |
 
 三个分支共用同一份 `src/`，差异全部收在 `variants/*.mk` 的几行变量里：
 用哪个内核、带不带模块和 X11 层、编完整字库还是精简字库。
@@ -26,7 +26,7 @@
 该装的东西就装，该花的内存就花。
 
 `minimal` 因此从"最小可运行"变成"自带桌面的系统本体"：启动页、终端、安装器、
-HTTPS 客户端，加上下面这套组件机制。9.2 MB 的 ISO 里系统本体只占 7 MB，
+HTTPS 客户端，加上下面这套组件机制。17.4 MB 的 ISO 里系统本体只占 7 MB，
 剩下 1.7 MB 是可选组件的仓库。
 
 ## 开机这几秒
@@ -304,7 +304,7 @@ btrfs/xfs、绝大多数网卡驱动和文件系统。XZ 压缩，`CC_OPTIMIZE_F
 
 | | latest | stable | minimal |
 |---|---|---|---|
-| 内核 | 17.4 MB | 16.4 MB | 2.9 MB |
+| 内核（签过名） | 17.4 MB | 16.4 MB | 3.0 MB |
 | init（静态，含字库、开机页和安装器） | 5.0 MB | 5.0 MB | 2.7 MB |
 | 内核模块（NVMe、USB 存储、四种网卡） | 4.7 MB | 4.7 MB | – |
 | HTTPS 客户端（mbedTLS，静态） | – | – | 1.8 MB |
@@ -312,11 +312,12 @@ btrfs/xfs、绝大多数网卡驱动和文件系统。XZ 压缩，`CC_OPTIMIZE_F
 | 组件仓库（5 个包 + 索引） | 1.7 MB | 1.7 MB | 1.7 MB |
 | 安装器要写的 GRUB 组件 | 177 KB | 177 KB | 177 KB |
 | GRUB 主题（位图 + 三号字体） | 0.4 MB | 0.4 MB | 0.4 MB |
-| **ISO** | **43.4 MB** | **42.5 MB** | **9.2 MB** |
+| UEFI 链（ESP：shim + GRUB + MokManager + 证书） | 7.9 MB | 7.9 MB | 7.9 MB |
+| **ISO** | **51.5 MB** | **50.6 MB** | **17.4 MB** |
 
 X11 层让 latest 从 24 MB 长到 43 MB，这是"能跑别的软件"的价钱：一个 X 服务器、
 一个终端、一套 glibc。模块再加 4.7 MB——NVMe、USB 存储和三种真实网卡，换的是
-"装到真机上有磁盘"。`minimal` 不带 X，8.8 MB——它证明下面那层从来没依赖过 X。
+"装到真机上有磁盘"。`minimal` 不带 X，17.4 MB——其中 8 MB 是 UEFI 那条链，系统本体仍然只有 7 MB。
 
 1.0 的 init 从 4.4 MB 涨到 5.0 MB：终端里多了一套 16×17 的中文字库（4441 字，
 0.6 MB），登录页多了 sha256，init 自己能写 X 配置、跑 DHCP。
@@ -359,6 +360,8 @@ tools/fetch-x11.sh                     # 拉 X11 层（latest / stable 需要）
 tools/fetch-kernels.sh                 # 下载 latest / stable 的 Arch 内核包
 KSRC=/path/to/linux-6.18.63 tools/build-kernel.sh   # 编 minimal 内核
 tools/build-components.sh              # 编 5 个组件，生成 repo/
+tools/fetch-efi.sh                     # 微软签名的 shim + Canonical GRUB
+tools/gen-keys.sh                      # Lyra 的 Secure Boot 密钥（一次）
 sudo apt install libmbedtls-dev        # minimal 的 HTTPS 客户端
 ```
 
@@ -367,11 +370,76 @@ dropbear / ncurses / zlib），一次编完落到 `build/components-out/`，再�
 `repo/pkgs/*.tar.gz` 和 `repo/index`。`repo/` 不进 git，`make iso` 时如果它不存在
 就只是没有组件，系统本体照常启动。
 
+`fetch-efi.sh` 从 Ubuntu 的包里取三样东西：`shimx64.efi`（微软签）、
+`grubx64.efi`（Canonical 签）、`mmx64.efi`（MokManager）。它们落到
+`vendor/efi/`，不进 git。`gen-keys.sh` 生成 `keys/lyra.key` 与 `keys/lyra.cer`，
+私钥同样不进 git；换一台机器构建要重新生成一对，或者把旧的一对带过去——
+证书换了，机器上的注册也要重做。
+
 `fetch-kernels.sh` 从清华镜像拉 `linux-7.3.6.arch1-1` 和 `linux-lts-6.18.65-1`
 两个 150 MB 的包，只取 `vmlinuz` 和 25 个模块。模块清单不是手写的：`modules.dep`
 在 Arch 的包里根本不存在（`depmod` 在安装后才跑），所以 `tools/extract-modules.py`
 从每个 `.ko` 的 `.modinfo` 里读 `depends=`，自己算依赖闭包——这也是为什么
 `nvme-core` 会带上 `nvme-auth` 和 `nvme-keyring`，而 `r8169` 会带上 `libphy`。
+
+## UEFI 与安全启动
+
+同一张盘既能 BIOS 启动，也能 UEFI 启动。BIOS 走 El Torito
+（`boot/grub/eltorito.img`，107 KB，图形模块全内嵌）；UEFI 走 ESP 里的三段链：
+
+| 环节 | 谁签的 | 说明 |
+|---|---|---|
+| 固件 → shim | Microsoft UEFI CA | 只有微软签的 shim 能在出厂 Secure Boot 开着的机器上跑 |
+| shim → GRUB | Canonical | shim 内嵌的 vendor 证书只认 Canonical 的 `grubx64.efi` |
+| GRUB → 内核 | Lyra（`keys/lyra.key`） | `sbsign` 签的，证书要注册一次 |
+
+前两环没有选择。自己编的 shim 要先注册进固件 db 才能启动，那和直接注册我们的
+证书没有区别；微软也不会给一个小项目签 shim。Ubuntu 的 shim（15.8，微软签）
+是唯一"出厂 Secure Boot 直接能跑"的入口，而它只接受 Canonical 签的 GRUB（2.12）。
+
+第三环是我们的：内核用 `keys/lyra.key` 签名，公钥是 `keys/lyra.cer`（ISO 根目录
+和 ESP 里各一份）。第一次开 Secure Boot 启动，会在内核那一步停住：
+
+```
+error: bad shim signature.
+error: you need to load the kernel first.
+```
+
+这是预期的——shim 过了，GRUB 也过了，只是它还不认识我们的证书。把 `lyra.cer`
+注册进去就不再有这行：
+
+- 固件设置里找 "Enroll key / db"，选 ISO 根目录的 `lyra.cer`（有的固件只认
+  U 盘根目录的 `.cer`，拷过去即可）
+- 已有 Linux：`sudo mokutil --import lyra.cer`，重启后按提示确认
+- 批量部署：`sbctl enroll-keys` 之后把 `lyra.cer` 加进 db
+
+注册是一次性的。之后固件信任这张证书，`shim → GRUB → 内核` 全程无提示。
+
+QEMU 里试：
+
+```bash
+# UEFI，Secure Boot 关（最快）
+qemu-system-x86_64 -cdrom lyra-1.0-latest.iso -m 512 \
+  -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
+  -drive if=pflash,format=raw,file=/tmp/OVMF_VARS.fd \
+  -device VGA,edid=on,xres=1024,yres=768
+
+# Secure Boot 开：OVMF 的 ms 变量里预置了微软密钥
+cp /usr/share/OVMF/OVMF_VARS_4M.ms.fd /tmp/vars.fd
+qemu-system-x86_64 -cdrom lyra-1.0-latest.iso -m 512 -machine q35,smm=on \
+  -global driver=cfi.pflash01,property=secure,value=on \
+  -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.secboot.fd \
+  -drive if=pflash,format=raw,file=/tmp/vars.fd \
+  -device VGA,edid=on,xres=1024,yres=768
+```
+
+`xres/yres` 不是装饰：OVMF 默认给 1280×800，QEMU 的 stdvga 在这个模式下会把
+32bpp 的 pitch 读错，画面变成横条。EDID 指定 1024×768 就正常，`-vga virtio`
+也正常。真机的 GOP 不受这个模拟问题影响。
+
+**装到硬盘仍然只有 BIOS/MBR**：安装器写 MBR 和 ext2，不建 ESP，也不往 ESP
+放 shim。EFI-only 的新机器要装到硬盘，目前得先用 CSM，或者手动把 ISO 里的
+`efi.img` 写进 ESP、再补 GRUB 配置。这是下一步。
 
 ## 运行
 
@@ -458,6 +526,19 @@ lyra:/# cat /etc/welcome.txt
 三个分支的网络都实测过：`ping -c 2 10.0.2.2` 收到 2/2 回复，`nslookup example.com`
 解析出 IPv4 与 IPv6 地址。minimal 用的是内建 e1000，不加载任何模块。
 
+UEFI 两条路都实测过（QEMU + OVMF）：
+
+```
+UEFI 关 Secure Boot    shim → GRUB → 7.3.6，1024×768 登录页
+UEFI 开 Secure Boot    未注册证书：error: bad shim signature（预期）
+UEFI 开 + db 有证书    shim → GRUB → 内核，全程无提示
+minimal + Secure Boot  6.18.63，同样通过
+```
+
+两环签名是链上自带的：shim 的签名者 `CN=Microsoft Corporation UEFI CA 2011`，
+GRUB 的是 `CN=Canonical Ltd. Secure Boot Signing (2022 v1)`；内核的是
+`CN=Lyra Secure Boot Signing`。
+
 开机时序是量出来的，不是估的——`/proc/uptime` 每一行都打到串口：
 
 ```
@@ -466,7 +547,7 @@ logo 上屏               1.16 s
 登录页可以输入           2.5 s
 ```
 
-这里的时间都是内核计时；加上固件和 GRUB，QEMU 里从加电到能敲键盘约 4 秒。
+这里的时间都是内核计时；加上固件和 GRUB 菜单的 2 秒，QEMU 里从加电到能敲键盘约 5 秒。
 
 minimal 的 HTTPS 是端到端验过的，不是"驱动 probe 成功"那种：
 
@@ -552,6 +633,13 @@ framebuffer 桌面（`minimal` 登录后就是它，`latest`/`stable` 按 `F1` �
 - 组件按 x86_64 + musl 静态编译，换架构要重编；没有签名，只有 sha256
 - 单一用户 `lyra`，密码保护登录页（sha256），不是完整的账户与权限系统；
   改密码要删 `/etc/lyra/shadow` 再重启
+- **UEFI 能启动，但装不到硬盘**：安装器只写 BIOS/MBR，不建 ESP；EFI-only
+  机器要用 CSM，或手动把 ISO 里的 `efi.img` 写进 ESP
+- **Secure Boot 要注册一次证书**：用的是 Ubuntu 的微软签名 shim，它只接受
+  Canonical 的 GRUB；Lyra 签的内核要等 `lyra.cer` 进了 db/MOK 才放行。
+  没有微软签发的自有 shim，这是硬约束
+- Secure Boot 下 GRUB 是 Canonical 的 2.12；主题、配置、内核是 Lyra 的，
+  引导器本身不是我们编的
 - 没有合成器：窗口不能半透明，也没有阴影
 - `Ctrl+Alt+F1` / `Ctrl+Alt+F2` 在 X 与 framebuffer 桌面之间切 VT，这是
   Xorg 自带的行为，不是我们配的
@@ -580,7 +668,9 @@ lyra/
 ├── wm/lyra-wm.c        窗口管理器：唯一动态链接的二进制，链 libX11
 ├── variants/           三个分支的变量：内核、字体档、是否带 X11、ISO 名
 ├── boot/grub/          grub.cfg 模板（@TITLE@ 由构建替换）与 themes/lyra 皮肤
+├── keys/               Secure Boot 密钥与证书（lyra.key 不进 git）
 ├── vendor/             预编译内核与模块（fetch-kernels.sh 获取）
+│   ├── efi/            shim + GRUB + MokManager（fetch-efi.sh 获取）
 │   ├── latest/         vmlinuz + 25 个模块（7.3.6）
 │   ├── stable/         vmlinuz + 26 个模块（6.18.65-lts）
 │   ├── minimal/        bzImage（自建，SMP + ACPI + USB）
@@ -588,6 +678,7 @@ lyra/
 ├── repo/               组件仓库：index + pkgs/*.tar.gz（build-components.sh 生成）
 ├── tools/              build.sh / build-kernel.sh / build-components.sh
 │                       fetch-kernels.sh / extract-modules.py / fetch-x11.sh
+│                       fetch-efi.sh / gen-keys.sh
 │                       gen-term-cjk.py / x11-pkgs.txt（钉死 URL 与 sha256）
 ├── shots/              实测截图
 ├── LICENSE             MIT（Lyra 自己的代码）

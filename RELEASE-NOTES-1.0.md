@@ -11,11 +11,29 @@
 
 | 镜像 | 内核 | 大小 | 适合 |
 |---|---|---|---|
-| `lyra-1.0-latest.iso` | Linux 7.3.6-arch1-1 | 43.4 MB | 上游最新内核 + X11 桌面 |
-| `lyra-1.0-stable.iso` | Linux 6.18.65-1-lts | 42.5 MB | LTS，只收修复 + X11 桌面 |
-| `lyra-1.0-minimal.iso` | Linux 6.18.63（自建，SMP） | 9.2 MB | 最小，没有 X，纯自绘桌面 |
+| `lyra-1.0-latest.iso` | Linux 7.3.6-arch1-1 | 51.5 MB | 上游最新内核 + X11 桌面 |
+| `lyra-1.0-stable.iso` | Linux 6.18.65-1-lts | 50.6 MB | LTS，只收修复 + X11 桌面 |
+| `lyra-1.0-minimal.iso` | Linux 6.18.63（自建，SMP） | 17.4 MB | 最小，没有 X，纯自绘桌面 |
 
 校验和见 `SHA256SUMS`，用 `sha256sum -c SHA256SUMS` 验证。
+
+## UEFI 与安全启动
+
+光盘现在两种固件都能启动。UEFI 这条链是微软签名的 shim → Canonical 签名的
+GRUB → Lyra 签名的内核：
+
+| 环节 | 谁签的 | 说明 |
+|---|---|---|
+| 固件 → shim | Microsoft UEFI CA | 出厂 Secure Boot 开着的机器直接放行 |
+| shim → GRUB | Canonical | shim 内嵌的 vendor 证书只认 Canonical 的 GRUB |
+| GRUB → 内核 | Lyra | `keys/lyra.cer` 要在固件 db 或 MOK 里注册一次 |
+
+第一次开 Secure Boot 会在内核那一步报 `error: bad shim signature`——shim 和
+GRUB 都过了，只是还不认识我们的证书。把 ISO 根目录的 `lyra.cer` 注册进 db
+（或 `mokutil --import`）之后就不再出现。这是自建发行版绕不开的一步：没有
+微软签发的自有 shim，内核签名只能让用户手动信任一次。
+
+安装器仍然只写 BIOS/MBR，EFI-only 机器的硬盘安装是下一步。
 
 ## 1.0 修掉的
 
@@ -53,6 +71,8 @@
 - **终端**：自绘，ASCII + 少量 ANSI + 中文，`cat /etc/welcome.txt` 有惊喜。
 - **组件目录**：按 `P`，nano / Lua / SQLite / TCC / dropbear，装了就能用。
 - **GRUB 皮肤**：深色渐变、圆角 mark、`Lyra 1.0`，装到硬盘时跟着走，光盘和硬盘同一个菜单。
+- **UEFI**：微软签名的 shim + Canonical 的 GRUB + 我们签的内核；Secure Boot
+  注册一次证书即可通过。BIOS 仍然走 El Torito，同一张盘。
 - **图形安装器**：按 `I`（framebuffer）或 `F4`（X 里），三步确认后写盘。
 - **HTTPS**：`minimal` 自带 mbedTLS 客户端，`wget https://` 能拿到页面并验证证书。
 
