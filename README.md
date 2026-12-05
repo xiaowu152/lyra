@@ -1,10 +1,10 @@
 # Lyra
 
-> **1.0** · 2026-11-28
+> **1.1** · 2026-12-05
 >
-> 第一个稳定版。X11 桌面、自己写的窗口管理器、会动的 dock、密码登录、DHCP，
-> 以及 AHCI / NVMe / USB 的驱动。装到一台 2015 年之后的 x86 机器上，磁盘能看见、
-> 键鼠能动、网络能通；没有 udev、没有无线、没有合成器，具体边界见
+> UEFI 能装到硬盘了——GPT、64 MB ESP、和光盘同一条签名链；桌面上多了文件管理器。
+> X11、自己写的窗口管理器、会动的 dock、密码登录、DHCP、AHCI / NVMe / USB 驱动
+> 都和 1.0 一样。没有 udev、没有无线、没有合成器，具体边界见
 > [已知限制](#已知限制)。
 
 同一个系统，三个分支。脸是自己的——启动画面、4-bit 抗锯齿字库、终端手感，都是自绘的；
@@ -12,9 +12,9 @@
 
 | 分支 | 内核 | ISO | 定位 |
 |---|---|---|---|
-| `latest` | Linux **7.3.6**-arch1-1 · Arch 预编译 | 51.5 MB | 上游最新 + X11 桌面 |
-| `stable` | Linux **6.18.65**-1-lts · Arch 预编译 | 50.6 MB | LTS 长期支持 + X11 桌面 |
-| `minimal` | Linux **6.18.63** · 自建 tinyconfig，SMP | **17.4 MB** | 没有 X，纯自绘桌面 |
+| `latest` | Linux **7.3.6**-arch1-1 · Arch 预编译 | 53 MB | 上游最新 + X11 桌面 |
+| `stable` | Linux **6.18.65**-1-lts · Arch 预编译 | 52 MB | LTS 长期支持 + X11 桌面 |
+| `minimal` | Linux **6.18.63** · 自建 tinyconfig，SMP | **19 MB** | 没有 X，纯自绘桌面 |
 
 三个分支共用同一份 `src/`，差异全部收在 `variants/*.mk` 的几行变量里：
 用哪个内核、带不带模块和 X11 层、编完整字库还是精简字库。
@@ -119,6 +119,20 @@ make wm        # build/minimal/lyra-wm
 
 它必须链 `libX11`，因此也就链上了 glibc。这是有意的取舍：**只有需要说 X 协议的
 那个进程付 libc 的账**，`init`、终端、安装器仍然是静态、无依赖的。
+
+## 文件管理器
+
+`lyra-fm` 和窗口管理器一样是 X 客户端，也一样把 `g_fb.buf` 指到 `XImage` 上，
+用同一套 `fb.c` / `font.c` / `icons.c` 画。X 只负责把这块内存送到屏幕上，所以
+它和开机页、桌面是同一种质感，而不是"另一个 GTK 程序"。
+
+它做的是文件管理器最少该做的事：↑↓ 选，Enter 进目录或预览，Backspace 上一级，
+N 新建、D 删除（按两次）、R 重命名、C 复制，Q 退出。目录排在前，右边是大小和
+修改时间；预览认得出二进制。dock 第三个图标打开的就是它，`/usr/bin/lyra-fm`
+也可以在 xterm 里直接起。
+
+窗口的圆角、标题栏、三盏灯不是它画的——那是 wm 的事；它只画窗口里面，尺寸由
+`ConfigureNotify` 给。
 
 ## 动起来
 
@@ -313,11 +327,13 @@ btrfs/xfs、绝大多数网卡驱动和文件系统。XZ 压缩，`CC_OPTIMIZE_F
 | 安装器要写的 GRUB 组件 | 177 KB | 177 KB | 177 KB |
 | GRUB 主题（位图 + 三号字体） | 0.4 MB | 0.4 MB | 0.4 MB |
 | UEFI 链（ESP：shim + GRUB + MokManager + 证书） | 7.9 MB | 7.9 MB | 7.9 MB |
-| **ISO** | **51.5 MB** | **50.6 MB** | **17.4 MB** |
+| **ISO** | **53 MB** | **52 MB** | **19 MB** |
 
 X11 层让 latest 从 24 MB 长到 43 MB，这是"能跑别的软件"的价钱：一个 X 服务器、
 一个终端、一套 glibc。模块再加 4.7 MB——NVMe、USB 存储和三种真实网卡，换的是
-"装到真机上有磁盘"。`minimal` 不带 X，17.4 MB——其中 8 MB 是 UEFI 那条链，系统本体仍然只有 7 MB。
+"装到真机上有磁盘"。`minimal` 不带 X，19 MB——其中 8 MB 是 UEFI 那条链，系统
+本体仍然只有 7 MB；1.1 每个分支多了 2–4 MB，是 initramfs 里那份给安装器写 ESP
+用的签名链。
 
 1.0 的 init 从 4.4 MB 涨到 5.0 MB：终端里多了一套 16×17 的中文字库（4441 字，
 0.6 MB），登录页多了 sha256，init 自己能写 X 配置、跑 DHCP。
@@ -437,9 +453,14 @@ qemu-system-x86_64 -cdrom lyra-1.0-latest.iso -m 512 -machine q35,smm=on \
 32bpp 的 pitch 读错，画面变成横条。EDID 指定 1024×768 就正常，`-vga virtio`
 也正常。真机的 GOP 不受这个模拟问题影响。
 
-**装到硬盘仍然只有 BIOS/MBR**：安装器写 MBR 和 ext2，不建 ESP，也不往 ESP
-放 shim。EFI-only 的新机器要装到硬盘，目前得先用 CSM，或者手动把 ISO 里的
-`efi.img` 写进 ESP、再补 GRUB 配置。这是下一步。
+**装到硬盘也走 UEFI**：安装器读 `/sys/firmware/efi`。UEFI 启动时写保护性 MBR +
+GPT（主表和备份表，CRC 都算），建 64 MB 的 ESP 并把上面那条链放进去，内核和
+initramfs 放在后面的 ext2 分区；BIOS 启动时仍然写 MBR 和单分区 ext2。
+
+FAT32 是安装器自己写的——initramfs 里没有 `mkfs.vfat`，minimal 的内核也没编
+vfat。ESP 上只有 8.3 名字，目录写入不到一百行。`grub.cfg` 用
+`search --file --set=root /boot/vmlinuz` 找根，不写 `(hd0,2)`：安装时是 hd0 的
+盘，重启后可能变成 hd1。
 
 ## 运行
 
@@ -633,8 +654,6 @@ framebuffer 桌面（`minimal` 登录后就是它，`latest`/`stable` 按 `F1` �
 - 组件按 x86_64 + musl 静态编译，换架构要重编；没有签名，只有 sha256
 - 单一用户 `lyra`，密码保护登录页（sha256），不是完整的账户与权限系统；
   改密码要删 `/etc/lyra/shadow` 再重启
-- **UEFI 能启动，但装不到硬盘**：安装器只写 BIOS/MBR，不建 ESP；EFI-only
-  机器要用 CSM，或手动把 ISO 里的 `efi.img` 写进 ESP
 - **Secure Boot 要注册一次证书**：用的是 Ubuntu 的微软签名 shim，它只接受
   Canonical 的 GRUB；Lyra 签的内核要等 `lyra.cer` 进了 db/MOK 才放行。
   没有微软签发的自有 shim，这是硬约束

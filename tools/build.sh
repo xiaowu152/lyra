@@ -39,6 +39,17 @@ cp vendor/busybox rootfs/bin/busybox
 [ -f "build/$VARIANT/https" ] && cp "build/$VARIANT/https" rootfs/bin/https
 # the component client and the place it looks for a repository
 cp src/lyrapkg rootfs/bin/lyrapkg
+
+# The installer writes an ESP on UEFI machines, and it needs the signed
+# chain as plain files (it cannot read them out of efi.img).  4.4 MB in the
+# initramfs, about 2 MB compressed - the price of installing without vfat.
+if [ -d vendor/efi ] && [ -f keys/lyra.cer ]; then
+    mkdir -p rootfs/usr/share/efi
+    cp vendor/efi/BOOTX64.EFI vendor/efi/grubx64.efi vendor/efi/mmx64.efi \
+       rootfs/usr/share/efi/
+    cp keys/lyra.cer rootfs/usr/share/efi/
+    echo "efi-src: shim + grub + mm + cert for the ESP writer"
+fi
 chmod +x rootfs/bin/lyrapkg
 cat > rootfs/etc/lyrapkg.conf <<EOS
 # where the optional components live.  The live disc and a typical install
@@ -54,10 +65,11 @@ WITH_X11=$(V WITH_X11)
 if [ "$WITH_X11" = 1 ] && [ -d vendor/x11 ]; then
     cp -a vendor/x11/. rootfs/
     mkdir -p rootfs/etc/X11 rootfs/tmp rootfs/run
-    make -s VARIANT="$VARIANT" wm
+    make -s VARIANT="$VARIANT" wm fm
     cp "build/$VARIANT/lyra-wm" rootfs/usr/bin/lyra-wm
+    cp "build/$VARIANT/lyra-fm" rootfs/usr/bin/lyra-fm
     chmod +x rootfs/usr/bin/xterm rootfs/usr/bin/xkbcomp rootfs/usr/bin/xeyes \
-             rootfs/usr/bin/lyra-wm rootfs/usr/lib/xorg/Xorg
+             rootfs/usr/bin/lyra-wm rootfs/usr/bin/lyra-fm rootfs/usr/lib/xorg/Xorg
     echo "x11    : $(du -sh vendor/x11 | cut -f1) ($(find vendor/x11 -type f | wc -l) files)"
 fi
 

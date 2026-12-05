@@ -793,14 +793,12 @@ static void dock_click(int x, int y) {
     static char *term[] = { "/usr/bin/xterm", "-geometry", "84x24+140+120",
                             "-bg", "#0b1220", "-fg", "#e8edf7", "-fn", "fixed", NULL };
     static char *eyes[] = { "/usr/bin/xeyes", "-geometry", "300x200+180+160", NULL };
-    static char *ls[]   = { "/usr/bin/xterm", "-geometry", "70x20+200+180",
-                            "-bg", "#0b1220", "-fg", "#e8edf7", "-fn", "fixed",
-                            "-e", "/bin/ls", "-la", "/", NULL };
+    static char *fm[]   = { "/usr/bin/lyra-fm", NULL };
 
     switch (hit) {
     case 0: spawn(eyes); break;
     case 1: spawn(term); break;
-    case 2: spawn(ls);   break;
+    case 2: spawn(fm);   break;
     case 4: restore_last(); g_from.valid = 0; break;  /* last slot is the way back */
     default: g_from.valid = 0; break;
     }

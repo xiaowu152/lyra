@@ -60,7 +60,17 @@ $(BUILD)/lyra-wm: $(WM_SRC) $(HDR)
 	$(CC) -O2 -Wall -Wextra -Wno-unused-parameter -Isrc -o $@ $(WM_SRC) -lX11 -lXext -lm
 	strip $@
 
+FM_SRC := wm/lyra-fm.c src/fb.c src/font.c src/icons.c src/icons_data.c src/font_data.c \
+          src/font_cjk.c
+
+$(BUILD)/lyra-fm: $(FM_SRC) $(HDR)
+	@mkdir -p $(BUILD)
+	$(CC) -O2 -Wall -Wextra -Wno-unused-parameter -Isrc -o $@ $(FM_SRC) -lX11 -lXext -lm
+	strip $@
+
 wm: $(BUILD)/lyra-wm
+
+fm: $(BUILD)/lyra-fm
 
 iso: $(BUILD)/init $(BUILD)/https
 	@VARIANT=$(VARIANT) bash tools/build.sh

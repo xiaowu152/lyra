@@ -1,7 +1,7 @@
 # stable - the LTS branch of the same distribution kernel.
 VARIANT_BRANCH  := stable
 VARIANT_LABEL   := 最稳定
-VARIANT_TITLE   := Lyra 1.0 (stable)
+VARIANT_TITLE   := Lyra 1.1 (stable)
 KERNEL_IMAGE    := vendor/stable/vmlinuz
 KERNEL_MODULE   := vendor/stable/e1000.ko
 DISK_MODULE     := vendor/stable/ata_piix.ko

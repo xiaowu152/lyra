@@ -294,7 +294,7 @@ static void draw_login(const BootInfo *bi) {
     text_c(g_fy + 60, g_msg, g_msgc ? g_msgc : MSG_DIM, &g_font_body);
 
     char foot[96];
-    snprintf(foot, sizeof foot, "Lyra 1.0 · %s", bi->branch);
+    snprintf(foot, sizeof foot, "Lyra 1.1 · %s", bi->branch);
     draw_text(34, H - 34, foot, C_DIM, &g_font_small);
 
     time_t now = time(NULL);

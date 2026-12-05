@@ -30,6 +30,7 @@
 #include <sys/sysmacros.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #define C_BG      rgb(8, 11, 20)
@@ -76,7 +77,9 @@ static int g_ndisks;
 static UI g_ui;
 static unsigned long long g_start_sectors;
 static char g_dev[32];          /* "/dev/sda" */
-static char g_part[40];         /* "/dev/sda1" */
+static char g_part[40];         /* "/dev/sda1" or "/dev/sda2" on GPT */
+static int g_efi;               /* the live system booted through UEFI */
+static unsigned long long g_part_start = PART_LBA;
 
 static const char *STEP_NAME[6] = {
     "写入引导记录", "创建 ext2 文件系统", "复制内核", "复制 initramfs",
@@ -244,8 +247,8 @@ static void draw_confirm(void) {
     v[1] = sz;
     snprintf(vb[0], sizeof vb[0], "%s · %s", MODE_NAME[g_ui.mode], MODE_SUB[g_ui.mode]);
     v[2] = vb[0];
-    v[3] = "MBR · 单分区 ext2 · 1 MiB 对齐";
-    v[4] = "GRUB 2（BIOS）";
+    v[3] = g_efi ? "GPT · ESP 64 MB + ext2 数据区" : "MBR · 单分区 ext2 · 1 MiB 对齐";
+    v[4] = g_efi ? "GRUB 2（UEFI · shim 签名链）" : "GRUB 2（BIOS）";
     v[5] = est[g_ui.mode];
     for (int i = 0; i < 6; i++) {
         draw_text(cx + 28, ty + 6 + i * 34, k[i], C_DIM, &g_font_body);
@@ -466,6 +469,385 @@ static int write_boot_area(int dfd, const char *src_dir) {
     return ok ? 0 : -1;
 }
 
+
+/* ------------------------------------------------------------------ */
+/* GPT and FAT32, for the UEFI install                                 */
+/* ------------------------------------------------------------------ */
+
+/* An EFI install needs two things the BIOS path never did: a GUID
+   partition table, and a FAT32 partition the firmware can read.  There is
+   no mkfs.vfat in the initramfs and vfat is not compiled into minimal's
+   kernel, so both are written here directly.  Every name on the ESP is
+   8.3, which keeps the directory writer to a hundred lines. */
+
+#define ESP_START   2048ULL
+#define ESP_SECTORS 131072ULL          /* 64 MiB */
+#define GPT_ENTS    128
+#define GPT_ENT_SZ  128
+#define EFI_SRC     "/usr/share/efi"
+
+static void put16(u8 *p, u32 v) { p[0] = (u8)v; p[1] = (u8)(v >> 8); }
+static void put32(u8 *p, u32 v) {
+    p[0] = (u8)v; p[1] = (u8)(v >> 8); p[2] = (u8)(v >> 16); p[3] = (u8)(v >> 24);
+}
+
+static u32 crc32(const void *buf, size_t n) {
+    const u8 *p = buf;
+    u32 c = 0xFFFFFFFFu;
+    for (size_t i = 0; i < n; i++) {
+        c ^= p[i];
+        for (int k = 0; k < 8; k++)
+            c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u)));
+    }
+    return ~c;
+}
+
+static void guid_bytes(const char *s, u8 out[16]) {
+    unsigned v[11] = {0};
+    sscanf(s, "%8x-%4x-%4x-%2x%2x-%2x%2x%2x%2x%2x%2x",
+           &v[0], &v[1], &v[2], &v[3], &v[4],
+           &v[5], &v[6], &v[7], &v[8], &v[9], &v[10]);
+    out[0] = (u8)v[0]; out[1] = (u8)(v[0] >> 8);
+    out[2] = (u8)(v[0] >> 16); out[3] = (u8)(v[0] >> 24);
+    out[4] = (u8)v[1]; out[5] = (u8)(v[1] >> 8);
+    out[6] = (u8)v[2]; out[7] = (u8)(v[2] >> 8);
+    out[8] = (u8)v[3]; out[9] = (u8)v[4];
+    out[10] = (u8)v[5]; out[11] = (u8)v[6]; out[12] = (u8)v[7];
+    out[13] = (u8)v[8]; out[14] = (u8)v[9]; out[15] = (u8)v[10];
+}
+
+static void guid_new(u8 g[16]) {
+    static unsigned seed;
+    if (!seed) seed = (unsigned)time(NULL) ^ (unsigned)getpid();
+    for (int i = 0; i < 16; i++) {
+        seed = seed * 1103515245u + 12345u;
+        g[i] = (u8)(seed >> 16);
+    }
+    g[7] = (u8)((g[7] & 0x0F) | 0x40);      /* version 4 */
+    g[8] = (u8)((g[8] & 0x3F) | 0x80);
+}
+
+typedef struct {
+    u8  sig[8];
+    u32 rev, hsz, crc, rsv;
+    u64 cur, backup, first, last;
+    u8  disk[16];
+    u64 ent_lba;
+    u32 ent_num, ent_sz, ent_crc;
+} __attribute__((packed)) GptHdr;
+
+typedef struct {
+    u8  type[16], guid[16];
+    u64 first, last, attr;
+    u16 name[36];
+} __attribute__((packed)) GptEnt;
+
+/* 1 MiB of ESP at LBA 2048, then one Linux partition filling the rest.
+   The backup entries and header sit in the last 33 sectors, which is what
+   a firmware repairing a damaged primary table expects to find. */
+static int write_gpt(int fd, unsigned long long total) {
+    if (total < ESP_START + ESP_SECTORS + 8192) return -1;
+    unsigned long long last = total - 1;
+    unsigned long long first_usable = 34, last_usable = last - 33;
+    unsigned long long esp_last = ESP_START + ESP_SECTORS - 1;
+    unsigned long long lin_first = esp_last + 1;
+    if (lin_first % 2048) lin_first += 2048 - lin_first % 2048;
+    if (last_usable <= lin_first + 2048) return -1;
+
+    GptEnt *ents = calloc(GPT_ENTS, GPT_ENT_SZ);
+    if (!ents) return -1;
+
+    guid_bytes("C12A7328-F81F-11D2-BA4B-00A0C93EC93B", ents[0].type);
+    guid_new(ents[0].guid);
+    ents[0].first = ESP_START;
+    ents[0].last = esp_last;
+    const char *en = "EFI System";
+    for (int i = 0; en[i] && i < 35; i++) ents[0].name[i] = (u16)en[i];
+
+    guid_bytes("0FC63DAF-8483-4772-8E79-3D69D8477DE4", ents[1].type);
+    guid_new(ents[1].guid);
+    ents[1].first = lin_first;
+    ents[1].last = last_usable;
+    const char *ln = "Lyra";
+    for (int i = 0; ln[i] && i < 35; i++) ents[1].name[i] = (u16)ln[i];
+
+    u32 ecrc = crc32(ents, GPT_ENTS * GPT_ENT_SZ);
+    u8 dg[16];
+    guid_new(dg);
+
+    GptHdr h;
+    memset(&h, 0, sizeof h);
+    memcpy(h.sig, "EFI PART", 8);
+    h.rev = 0x00010000; h.hsz = 92;
+    h.cur = 1; h.backup = last;
+    h.first = first_usable; h.last = last_usable;
+    memcpy(h.disk, dg, 16);
+    h.ent_lba = 2; h.ent_num = GPT_ENTS; h.ent_sz = GPT_ENT_SZ; h.ent_crc = ecrc;
+    h.crc = crc32(&h, 92);
+
+    u8 mbr[512];
+    memset(mbr, 0, sizeof mbr);
+    mbr[450] = 0xEE;                     /* one protective entry, type 0xEE */
+    u32 one = 1;
+    u32 cnt = (total - 1 > 0xFFFFFFFFULL) ? 0xFFFFFFFFu : (u32)(total - 1);
+    memcpy(mbr + 454, &one, 4);
+    memcpy(mbr + 458, &cnt, 4);
+    mbr[510] = 0x55; mbr[511] = 0xAA;
+
+    int ok = 1;
+    ok &= pwrite(fd, mbr, 512, 0) == 512;
+    ok &= pwrite(fd, &h, 92, 512) == 92;
+    ok &= pwrite(fd, ents, GPT_ENTS * GPT_ENT_SZ, 1024) == GPT_ENTS * GPT_ENT_SZ;
+
+    GptHdr bh = h;
+    bh.cur = last; bh.backup = 1; bh.ent_lba = last - 32;
+    bh.crc = 0;
+    bh.crc = crc32(&bh, 92);
+    ok &= pwrite(fd, ents, GPT_ENTS * GPT_ENT_SZ,
+                 (off_t)((last - 32) * 512)) == GPT_ENTS * GPT_ENT_SZ;
+    ok &= pwrite(fd, &bh, 92, (off_t)(last * 512)) == 92;
+
+    free(ents);
+    return ok ? 0 : -1;
+}
+
+/* ---- FAT32 ---- */
+
+typedef struct {
+    int fd;
+    u32 start, sectors;
+    u32 reserved, fats, fat_sz, spc;
+    u32 clusters, next;
+} Fat;
+
+static u64 fat_cluster_off(Fat *f, u32 cl) {
+    u64 sec = f->start + f->reserved + (u64)f->fats * f->fat_sz
+            + (u64)(cl - 2) * f->spc;
+    return sec * 512;
+}
+
+static void fat_set(Fat *f, u32 cl, u32 val) {
+    u8 b[4] = { (u8)val, (u8)(val >> 8), (u8)(val >> 16), (u8)(val >> 24) };
+    u64 o1 = (u64)f->start * 512 + (u64)f->reserved * 512 + (u64)cl * 4;
+    u64 o2 = o1 + (u64)f->fat_sz * 512;
+    (void)!pwrite(f->fd, b, 4, (off_t)o1);
+    (void)!pwrite(f->fd, b, 4, (off_t)o2);
+}
+
+static u32 fat_alloc(Fat *f) {
+    u32 c = f->next++;
+    if (c >= f->clusters + 2) return 0;
+    fat_set(f, c, 0x0FFFFFFFu);
+    return c;
+}
+
+static int fat_format(Fat *f, int fd, u32 start, u32 sectors) {
+    f->fd = fd; f->start = start; f->sectors = sectors;
+    f->reserved = 32; f->fats = 2; f->spc = 1;
+    u32 fat_sz = 1024;
+    f->clusters = 0;
+    for (int i = 0; i < 6; i++) {
+        u32 data = sectors - f->reserved - f->fats * fat_sz;
+        u32 cl = data / f->spc;
+        u32 need = ((cl + 2) * 4 + 511) / 512;
+        if (need <= fat_sz) { f->clusters = cl; break; }
+        fat_sz = (need + 7) & ~7u;
+    }
+    if (!f->clusters) return -1;
+    f->fat_sz = fat_sz;
+    f->next = 3;
+
+    u8 sec[512];
+    memset(sec, 0, sizeof sec);
+    sec[0] = 0xEB; sec[1] = 0x58; sec[2] = 0x90;
+    memcpy(sec + 3, "LYRA    ", 8);
+    put16(sec + 11, 512);
+    sec[13] = 1;
+    put16(sec + 14, f->reserved);
+    sec[16] = (u8)f->fats;
+    sec[21] = 0xF8;
+    put16(sec + 24, 32);
+    put16(sec + 26, 64);
+    put32(sec + 28, start);
+    put32(sec + 32, sectors);
+    put32(sec + 36, fat_sz);
+    put32(sec + 44, 2);
+    put16(sec + 48, 1);
+    put16(sec + 50, 6);
+    sec[54] = 0x80;
+    sec[56] = 0x29;
+    put32(sec + 57, 0x4C595241u);
+    memcpy(sec + 71, "LYRAEFI    ", 11);
+    memcpy(sec + 82, "FAT32   ", 8);
+    sec[510] = 0x55; sec[511] = 0xAA;
+
+    int ok = 1;
+    ok &= pwrite(fd, sec, 512, (off_t)start * 512) == 512;
+    ok &= pwrite(fd, sec, 512, (off_t)(start + 6) * 512) == 512;
+
+    memset(sec, 0, sizeof sec);
+    put32(sec, 0x41615252u);
+    put32(sec + 484, 0x61417272u);
+    put32(sec + 488, f->clusters);
+    put32(sec + 492, 3);
+    sec[510] = 0x55; sec[511] = 0xAA;
+    ok &= pwrite(fd, sec, 512, (off_t)(start + 1) * 512) == 512;
+
+    u8 fat3[12];
+    put32(fat3, 0x0FFFFFF8u);
+    put32(fat3 + 4, 0x0FFFFFFFu);
+    put32(fat3 + 8, 0x0FFFFFFFu);
+    ok &= pwrite(fd, fat3, 12, (off_t)(start + f->reserved) * 512) == 12;
+    ok &= pwrite(fd, fat3, 12,
+                 (off_t)(start + f->reserved + f->fat_sz) * 512) == 12;
+
+    u8 zero[512];
+    memset(zero, 0, sizeof zero);
+    ok &= pwrite(fd, zero, 512, (off_t)fat_cluster_off(f, 2)) == 512;
+    return ok ? 0 : -1;
+}
+
+static void fat_short(const char *name, u8 out[11]) {
+    memset(out, ' ', 11);
+    const char *dot = strrchr(name, '.');
+    int nl = dot ? (int)(dot - name) : (int)strlen(name);
+    for (int i = 0; i < nl && i < 8; i++) {
+        char c = name[i];
+        out[i] = (u8)(c >= 'a' && c <= 'z' ? c - 32 : c);
+    }
+    if (dot) {
+        for (int i = 0; i < 3 && dot[1 + i]; i++) {
+            char c = dot[1 + i];
+            out[8 + i] = (u8)(c >= 'a' && c <= 'z' ? c - 32 : c);
+        }
+    }
+}
+
+static int fat_dir_put(Fat *f, u32 dir, int idx, const char *name, u8 attr,
+                       u32 first, u32 size) {
+    u8 e[32];
+    memset(e, 0, sizeof e);
+    fat_short(name, e);
+    e[11] = attr;
+    u16 d = (u16)(((2026 - 1980) << 9) | (1 << 5) | 1);
+    e[16] = (u8)d; e[17] = (u8)(d >> 8);
+    e[18] = (u8)d; e[19] = (u8)(d >> 8);
+    e[24] = (u8)d; e[25] = (u8)(d >> 8);
+    e[20] = (u8)(first >> 16); e[21] = (u8)(first >> 24);
+    e[26] = (u8)first; e[27] = (u8)(first >> 8);
+    put32(e + 28, size);
+    return pwrite(f->fd, e, 32,
+                  (off_t)(fat_cluster_off(f, dir) + (u64)idx * 32)) == 32 ? 0 : -1;
+}
+
+static int fat_slot(Fat *f, u32 dir) {
+    u8 e[32];
+    for (int i = 0; i < 16; i++) {
+        if (pread(f->fd, e, 32,
+                  (off_t)(fat_cluster_off(f, dir) + (u64)i * 32)) != 32) return i;
+        if (e[0] == 0 || e[0] == 0xE5) return i;
+    }
+    return 16;
+}
+
+static u32 fat_mkdir(Fat *f, u32 parent, const char *name) {
+    u32 cl = fat_alloc(f);
+    if (!cl) return 0;
+    u8 zero[512];
+    memset(zero, 0, sizeof zero);
+    (void)!pwrite(f->fd, zero, 512, (off_t)fat_cluster_off(f, cl));
+    fat_dir_put(f, cl, 0, ".", 0x10, cl, 0);
+    fat_dir_put(f, cl, 1, "..", 0x10, parent, 0);
+    int idx = fat_slot(f, parent);
+    if (idx >= 16) return 0;
+    fat_dir_put(f, parent, idx, name, 0x10, cl, 0);
+    return cl;
+}
+
+static int fat_write(Fat *f, u32 dir, const char *name,
+                     const void *data, size_t len) {
+    u32 first = fat_alloc(f);
+    if (!first) return -1;
+    u32 cur = first;
+    const u8 *p = data;
+    size_t left = len;
+    do {
+        size_t n = left > 512 ? 512 : left;
+        if (pwrite(f->fd, p, n, (off_t)fat_cluster_off(f, cur)) != (ssize_t)n)
+            return -1;
+        p += n;
+        left -= n;
+        if (left > 0) {
+            u32 nx = fat_alloc(f);
+            if (!nx) return -1;
+            fat_set(f, cur, nx);
+            cur = nx;
+        } else {
+            fat_set(f, cur, 0x0FFFFFFFu);
+        }
+    } while (left > 0);
+    int idx = fat_slot(f, dir);
+    if (idx >= 16) return -1;
+    return fat_dir_put(f, dir, idx, name, 0x20, first, (u32)len);
+}
+
+static u8 *slurp(const char *path, size_t *out) {
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return NULL;
+    struct stat st;
+    if (fstat(fd, &st) != 0 || st.st_size <= 0) { close(fd); return NULL; }
+    u8 *p = malloc((size_t)st.st_size);
+    if (!p) { close(fd); return NULL; }
+    ssize_t n = read(fd, p, (size_t)st.st_size);
+    close(fd);
+    if (n != st.st_size) { free(p); return NULL; }
+    *out = (size_t)n;
+    return p;
+}
+
+/* shim -> grub -> kernel.  shim loads the grub next to it; Canonical's
+   GRUB has /EFI/ubuntu baked in as its prefix, so the config goes there as
+   well as next to shim.  The kernel and initramfs stay on the ext2
+   partition and are found by looking for /boot/vmlinuz, which also
+   survives the disk changing names between the installer and the reboot. */
+static int write_esp(int fd, const char *cfg, size_t cfg_len) {
+    Fat f;
+    if (fat_format(&f, fd, (u32)ESP_START, (u32)ESP_SECTORS) != 0) return -1;
+
+    u8 lab[32];
+    memset(lab, ' ', 11);
+    memcpy(lab, "LYRAEFI", 7);
+    lab[11] = 0x08;
+    (void)!pwrite(fd, lab, 32, (off_t)fat_cluster_off(&f, 2));
+
+    u32 efi = fat_mkdir(&f, 2, "EFI");
+    u32 boot = efi ? fat_mkdir(&f, efi, "BOOT") : 0;
+    u32 ubuntu = efi ? fat_mkdir(&f, efi, "UBUNTU") : 0;
+    if (!efi || !boot || !ubuntu) return -1;
+
+    static const struct { const char *src, *name; int ubuntu_too; } files[] = {
+        { EFI_SRC "/BOOTX64.EFI", "BOOTX64.EFI", 0 },
+        { EFI_SRC "/grubx64.efi", "GRUBX64.EFI", 0 },
+        { EFI_SRC "/mmx64.efi",   "MMX64.EFI",   0 },
+        { EFI_SRC "/lyra.cer",    "LYRA.CER",    0 },
+    };
+    for (size_t i = 0; i < ARRAY_LEN(files); i++) {
+        size_t n = 0;
+        u8 *p = slurp(files[i].src, &n);
+        if (!p) {
+            snprintf(g_ui.msg, sizeof g_ui.msg, "缺少 %s", files[i].src);
+            return -1;
+        }
+        int r = fat_write(&f, boot, files[i].name, p, n);
+        free(p);
+        if (r != 0) return -1;
+    }
+    if (fat_write(&f, ubuntu, "GRUB.CFG", cfg, cfg_len) != 0) return -1;
+    if (fat_write(&f, boot, "GRUB.CFG", cfg, cfg_len) != 0) return -1;
+    fsync(fd);
+    return 0;
+}
+
 static int make_partition_node(void) {
     /* devtmpfs normally creates /dev/sdaN after BLKRRPART, but an initramfs
        without udev can miss it - fall back to mknod with the numbers sysfs
@@ -478,7 +860,7 @@ static int make_partition_node(void) {
     int maj = atoi(buf);
     int min = atoi(strchr(buf, ':') ? strchr(buf, ':') + 1 : "0");
     unlink(g_part);
-    return mknod(g_part, S_IFBLK | 0600, makedev(maj, min + 1));
+    return mknod(g_part, S_IFBLK | 0600, makedev(maj, min + (g_efi ? 2 : 1)));
 }
 
 static int run_mke2fs(void) {
@@ -642,17 +1024,38 @@ static int build_components(void) {
 
 static int install(const char *src_dir) {
     snprintf(g_dev, sizeof g_dev, "/dev/%s", g_disks[g_ui.sel].name);
-    snprintf(g_part, sizeof g_part, "%s1", g_dev);
     g_start_sectors = g_disks[g_ui.sel].sectors;
 
-    /* ---- 1. boot area ---- */
+    /* ---- 1. partition table ---- */
     set_step(0, 1, -1);
     int dfd = open(g_dev, O_RDWR);
-    if (dfd < 0) { snprintf(g_ui.msg, sizeof g_ui.msg, "打不开 %s（%s）", g_dev, strerror(errno)); return -1; }
-    if (write_boot_area(dfd, src_dir) != 0) {
-        snprintf(g_ui.msg, sizeof g_ui.msg, "写入引导记录失败（%s）", strerror(errno));
-        close(dfd);
+    if (dfd < 0) {
+        snprintf(g_ui.msg, sizeof g_ui.msg, "打不开 %s（%s）", g_dev, strerror(errno));
         return -1;
+    }
+    if (g_efi) {
+        /* GPT: protective MBR, primary table at LBA 1, backup at the end */
+        if (write_gpt(dfd, g_start_sectors) != 0) {
+            strcpy(g_ui.msg, "写 GPT 失败：磁盘太小或不可写");
+            close(dfd);
+            return -1;
+        }
+        g_part_start = ESP_START + ESP_SECTORS;
+        if (g_part_start % 2048) g_part_start += 2048 - g_part_start % 2048;
+        if (g_part_start + 4096 >= g_start_sectors) {
+            strcpy(g_ui.msg, "磁盘太小，放不下 64 MB 的 ESP 和数据分区");
+            close(dfd);
+            return -1;
+        }
+        snprintf(g_part, sizeof g_part, "%s2", g_dev);
+    } else {
+        if (write_boot_area(dfd, src_dir) != 0) {
+            snprintf(g_ui.msg, sizeof g_ui.msg, "写入引导记录失败（%s）", strerror(errno));
+            close(dfd);
+            return -1;
+        }
+        g_part_start = PART_LBA;
+        snprintf(g_part, sizeof g_part, "%s1", g_dev);
     }
     fsync(dfd);
     ioctl(dfd, BLKRRPART, 0);
@@ -664,7 +1067,7 @@ static int install(const char *src_dir) {
     usleep(250000);                       /* give devtmpfs a moment to appear */
     make_partition_node();
     if (access(g_part, F_OK) != 0) {
-        strcpy(g_ui.msg, "分区节点 /dev/sda1 没有出现，磁盘可能不支持");
+        snprintf(g_ui.msg, sizeof g_ui.msg, "分区节点 %s 没有出现，磁盘可能不支持", g_part);
         return -1;
     }
     if (run_mke2fs() != 0) {
@@ -714,7 +1117,7 @@ static int install(const char *src_dir) {
     }
     set_step(4, 2, 100);
 
-    /* ---- 6. grub.cfg ---- */
+    /* ---- 6. boot config ---- */
     set_step(5, 1, -1);
     /* The skin travels with the disk.  It is 384 KB and makes the installed
        menu look like the disc's; if the copy fails the config below simply
@@ -724,6 +1127,55 @@ static int install(const char *src_dir) {
     snprintf(d, sizeof d, "%s/boot/grub/themes/lyra", MOUNT_DST);
     if (access(s, R_OK) == 0 && copy_tree(s, d) == 0) have_theme = 1;
 
+    char cfg[2048];
+    if (g_efi) {
+        /* shim -> GRUB -> kernel.  root is found by the file it must load,
+           not by (hd0,2): the disk that is hd0 while installing may be
+           hd1 after the reboot. */
+        snprintf(cfg, sizeof cfg,
+            "set timeout=2\n"
+            "set timeout_style=menu\n"
+            "set default=0\n"
+            "insmod part_gpt\n"
+            "insmod ext2\n"
+            "insmod search\n"
+            "search --no-floppy --file --set=root /boot/vmlinuz\n"
+            "menuentry \"Lyra 1.1\" {\n"
+            "    set gfxpayload=1024x768x32\n"
+            "    linux /boot/vmlinuz console=ttyS0,115200 quiet loglevel=3"
+            " vt.global_cursor_default=0\n"
+            "    initrd /boot/initramfs.cpio.gz%s%s\n"
+            "}\n",
+            g_have_user ? " /boot/user.cpio.gz" : "",
+            g_have_comp ? " /boot/components.cpio.gz" : "");
+    } else {
+        const char *theme_cfg = have_theme ?
+            "insmod all_video\n"
+            "insmod gfxterm\n"
+            "insmod gfxmenu\n"
+            "insmod png\n"
+            "set gfxmode=1024x768x32\n"
+            "terminal_output gfxterm\n"
+            "loadfont /boot/grub/themes/lyra/lyra-title.pf2\n"
+            "loadfont /boot/grub/themes/lyra/lyra-item.pf2\n"
+            "loadfont /boot/grub/themes/lyra/lyra-small.pf2\n"
+            "set theme=/boot/grub/themes/lyra/theme.txt\n" : "";
+        snprintf(cfg, sizeof cfg,
+            "set timeout=2\n"
+            "set timeout_style=menu\n"
+            "set default=0\n"
+            "%s"
+            "menuentry \"Lyra 1.1\" {\n"
+            "    set gfxpayload=1024x768x32\n"
+            "    linux /boot/vmlinuz console=ttyS0,115200 quiet loglevel=3"
+            " vt.global_cursor_default=0\n"
+            "    initrd /boot/initramfs.cpio.gz%s%s\n"
+            "}\n",
+            theme_cfg,
+            g_have_user ? " /boot/user.cpio.gz" : "",
+            g_have_comp ? " /boot/components.cpio.gz" : "");
+    }
+
     snprintf(d, sizeof d, "%s/boot/grub/grub.cfg", MOUNT_DST);
     int fd = open(d, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0) {
@@ -731,32 +1183,6 @@ static int install(const char *src_dir) {
         umount(MOUNT_DST);
         return -1;
     }
-    const char *theme_cfg = have_theme ?
-        "insmod all_video\n"
-        "insmod gfxterm\n"
-        "insmod gfxmenu\n"
-        "insmod png\n"
-        "set gfxmode=1024x768x32\n"
-        "terminal_output gfxterm\n"
-        "loadfont /boot/grub/themes/lyra/lyra-title.pf2\n"
-        "loadfont /boot/grub/themes/lyra/lyra-item.pf2\n"
-        "loadfont /boot/grub/themes/lyra/lyra-small.pf2\n"
-        "set theme=/boot/grub/themes/lyra/theme.txt\n" : "";
-    char cfg[1024];
-    snprintf(cfg, sizeof cfg,
-        "set timeout=2\n"
-        "set timeout_style=menu\n"
-        "set default=0\n"
-        "%s"
-        "menuentry \"Lyra 1.0\" {\n"
-        "    set gfxpayload=1024x768x32\n"
-        "    linux /boot/vmlinuz console=ttyS0,115200 quiet loglevel=3"
-        " vt.global_cursor_default=0\n"
-        "    initrd /boot/initramfs.cpio.gz%s%s\n"
-        "}\n",
-        theme_cfg,
-        g_have_user ? " /boot/user.cpio.gz" : "",
-        g_have_comp ? " /boot/components.cpio.gz" : "");
     if (write(fd, cfg, strlen(cfg)) != (ssize_t)strlen(cfg)) {
         close(fd);
         snprintf(g_ui.msg, sizeof g_ui.msg, "写 grub.cfg 失败（%s）", strerror(errno));
@@ -765,10 +1191,27 @@ static int install(const char *src_dir) {
     }
     fsync(fd);
     close(fd);
-    set_step(5, 2, 100);
 
     sync();
     umount(MOUNT_DST);
+
+    /* The ESP is written last: at this point the component and user
+       archives exist, so the config embedded there names real files. */
+    if (g_efi) {
+        int dev = open(g_dev, O_RDWR);
+        if (dev < 0) {
+            snprintf(g_ui.msg, sizeof g_ui.msg, "写 ESP 时打不开 %s", g_dev);
+            return -1;
+        }
+        if (write_esp(dev, cfg, strlen(cfg)) != 0) {
+            if (!g_ui.msg[0]) strcpy(g_ui.msg, "写 ESP 失败：缺文件或磁盘写保护");
+            close(dev);
+            return -1;
+        }
+        fsync(dev);
+        close(dev);
+    }
+    set_step(5, 2, 100);
     return 0;
 }
 
@@ -777,6 +1220,7 @@ static int install(const char *src_dir) {
 /* ------------------------------------------------------------------ */
 int installer_run(int kbd) {
     memset(&g_ui, 0, sizeof g_ui);
+    g_efi = access("/sys/firmware/efi", F_OK) == 0;
     g_ui.page = 0;
 
     if (kbd < 0) {
