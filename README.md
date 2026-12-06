@@ -1,13 +1,15 @@
 # Lyra
 
-> **1.1** · 2026-12-05
+> **1.1** · 2026-12-06
 >
-> UEFI 能装到硬盘了——GPT、64 MB ESP、和光盘同一条签名链；桌面上多了文件管理器。
+> UEFI 能装到硬盘了——GPT、64 MB ESP、和光盘同一条签名链；桌面上多了文件管理器；
+> 整个界面换成了白底浅色，安装器还会把证书排进固件，Secure Boot 机器重启只需确认一次。
 > X11、自己写的窗口管理器、会动的 dock、密码登录、DHCP、AHCI / NVMe / USB 驱动
 > 都和 1.0 一样。没有 udev、没有无线、没有合成器，具体边界见
 > [已知限制](#已知限制)。
 
-同一个系统，三个分支。脸是自己的——启动画面、4-bit 抗锯齿字库、终端手感，都是自绘的；
+同一个系统，三个分支。脸是自己的——白底浅色的启动页、文件管理器、安装器、组件目录，
+11px 与 14px 两套 4-bit 抗锯齿字库，都是自绘的；
 心是 Linux 的——内核、驱动、网络栈、文件系统全部现成，一行内核代码都不用自己写。
 
 | 分支 | 内核 | ISO | 定位 |
@@ -414,7 +416,22 @@ dropbear / ncurses / zlib），一次编完落到 `build/components-out/`，再�
 是唯一"出厂 Secure Boot 直接能跑"的入口，而它只接受 Canonical 签的 GRUB（2.12）。
 
 第三环是我们的：内核用 `keys/lyra.key` 签名，公钥是 `keys/lyra.cer`（ISO 根目录
-和 ESP 里各一份）。第一次开 Secure Boot 启动，会在内核那一步停住：
+和 ESP 里各一份）。证书要进固件才作数，所以安装完写盘时，安装器会顺手把
+`lyra.cer` 排成一条 `MokNew` 请求，并关掉 MokManager 的倒计时。重启后第一屏就是
+蓝色菜单：
+
+```
+Perform MOK management
+  Continue boot
+  Enroll MOK          <- 选这个
+  Enroll key from disk
+  Enroll hash from disk
+```
+
+选 `Enroll MOK` → 确认 → `Reboot`，之后就再也不问。不用去 ESP 里翻文件。
+这一步按一次是设计的：固件信任谁，应该由坐在机器前的人点头。
+
+没走安装器、或者手动改过引导的机器，还是会在内核那一步停住：
 
 ```
 error: bad shim signature.
@@ -613,6 +630,11 @@ framebuffer 桌面（`minimal` 登录后就是它，`latest`/`stable` 按 `F1` �
 网络实测 `minimal-net.png`，HTTPS 实测 `minimal-https.png`，以及带主题的 GRUB 菜单
 `grub-theme.png`。
 
+白底主题的实测截图在 `shots/1.1/`：登录页 `01-login.png`、X 桌面 `02-desktop.png`、
+文件管理器 `03-file-manager.png`、安装确认 `04-install-confirm.png`、组件目录
+`05-store.png`、首次启动的 MOK 菜单 `06-mok.png`、安装完成 `07-install-done.png`、
+选盘页 `08-install-pick.png`。
+
 ## 一个踩过的坑
 
 `simpledrm`（内核的通用显示驱动）给用户态的是一个**影子缓冲**：
@@ -654,9 +676,10 @@ framebuffer 桌面（`minimal` 登录后就是它，`latest`/`stable` 按 `F1` �
 - 组件按 x86_64 + musl 静态编译，换架构要重编；没有签名，只有 sha256
 - 单一用户 `lyra`，密码保护登录页（sha256），不是完整的账户与权限系统；
   改密码要删 `/etc/lyra/shadow` 再重启
-- **Secure Boot 要注册一次证书**：用的是 Ubuntu 的微软签名 shim，它只接受
+- **Secure Boot 要确认一次**：用的是 Ubuntu 的微软签名 shim，它只接受
   Canonical 的 GRUB；Lyra 签的内核要等 `lyra.cer` 进了 db/MOK 才放行。
-  没有微软签发的自有 shim，这是硬约束
+  安装器已经把请求排好，重启后选一次 Enroll MOK 即可；没有微软签发的自有
+  shim，这是硬约束
 - Secure Boot 下 GRUB 是 Canonical 的 2.12；主题、配置、内核是 Lyra 的，
   引导器本身不是我们编的
 - 没有合成器：窗口不能半透明，也没有阴影

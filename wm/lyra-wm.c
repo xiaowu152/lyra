@@ -37,14 +37,17 @@
 #undef Font
 #include "../src/icons.h"
 
-#define C_BGC    0x080a12u
-#define C_BG2C   0x111626u
-#define C_TEXTC  0xe8eefau
-#define C_DIMC   0x7a8aacu
-#define C_LINEC  0x2a344eu
-#define C_ACC    0x589cf0u
-#define C_FIELDC 0x121828u
-#define C_TITLE  0x111626u
+/* Light skin.  The desk is paper, the windows are white cards, and the
+   only saturated thing on screen is the accent line and the dock icons. */
+#define C_BGC    0xfbfcffu
+#define C_BG2C   0xe8eef8u
+#define C_TEXTC  0x1a2332u
+#define C_DIMC   0x6e7b8fu
+#define C_LINEC  0xdfe6f0u
+#define C_ACC    0x2f6fe0u
+#define C_FIELDC 0xf2f6fcu
+#define C_TITLE  0xffffffffu
+#define C_TITLE2 0xf1f4fau
 
 #define TITLE_H  30
 #define BORDER   1
@@ -258,10 +261,10 @@ static void draw_dock(void) {
     int xs[DOCK_N], ys[DOCK_N], ss[DOCK_N];
     dock_layout(xs, ys, ss);
 
-    fill_round_alpha(dock_dx + 2, dock_dy + 8, dock_dw, dock_dh, 20, 0x000000, 80);
-    fill_round(dock_dx, dock_dy, dock_dw, dock_dh, 20, 0x111625);
-    fill_round_alpha(dock_dx, dock_dy, dock_dw, dock_dh, 20, 0xffffff, 7);
-    stroke_round(dock_dx, dock_dy, dock_dw, dock_dh, 20, 0x262f46, 255);
+    fill_round_alpha(dock_dx + 2, dock_dy + 8, dock_dw, dock_dh, 20, 0x1a2b48, 26);
+    fill_round(dock_dx, dock_dy, dock_dw, dock_dh, 20, 0xffffffffu);
+    stroke_round(dock_dx, dock_dy, dock_dw, dock_dh, 20, 0xd7dfeb, 255);
+    fill_rect(dock_dx + 20, dock_dy + 1, dock_dw - 40, 1, 0xffffff);
 
     for (int i = 0; i < DOCK_N; i++) {
         int s = ss[i], x = xs[i], y = ys[i];
@@ -273,10 +276,10 @@ static void draw_dock(void) {
             int grow = (int)((1.0f - pulse[i]) * 16.0f);
             int a = (int)(150 * pulse[i]);
             stroke_round(x - grow, y - grow, s + 2 * grow, s + 2 * grow,
-                         r + grow, 0xffffff, a);
+                         r + grow, C_ACC, a);
         }
 
-        fill_round_alpha(x + 1, y + 2, s, s, r, 0x000000, 90);
+        fill_round_alpha(x + 1, y + 2, s, s, r, 0x1a2b48, 45);
         fill_round(x, y, s, s, r, dock_col[i]);
         fill_round_alpha(x, y, s, s, r, 0xffffff, 16);
         icon_draw_scaled(dock_glyph[i], s * 28 / DOCK_ICON, x + s / 2, y + s / 2,
@@ -364,12 +367,12 @@ static void anim_step(long long dt_ms) {
    thing every desktop does, and the only honest way to say "typing will
    not land here". */
 static u32 lit(u32 c, int active) {
-    return active ? c : 0x3a4460u;
+    return active ? c : 0xc6cfdcu;
 }
 
 static void draw_title(Win *w, int active) {
     canvas_begin(&bar);
-    fill_rect(0, 0, w->w, TITLE_H, C_TITLE);
+    fill_rect(0, 0, w->w, TITLE_H, active ? C_TITLE : C_TITLE2);
     fill_rect(0, TITLE_H - 1, w->w, 1, C_LINEC);
 
     if (active) fill_rect(0, 0, w->w, 2, C_ACC);
@@ -385,8 +388,11 @@ static void draw_title(Win *w, int active) {
     }
 
     int room = w->w - 70;
-    draw_text_clip(56, (TITLE_H - g_font_small.h) / 2, w->name, C_TEXTC,
-                   &g_font_small, 56, room > 20 ? room : 20);
+    /* body, not small: window titles carry Chinese, and the 11px atlas
+       only has Latin in it */
+    draw_text_clip(56, (TITLE_H - g_font_body.h) / 2 - 1, w->name,
+                   active ? C_TEXTC : 0x6e7b8f, &g_font_body,
+                   56, room > 20 ? room : 20);
 
     XPutImage(dpy, w->title, gc, bar.img, 0, 0, 0, 0,
               (unsigned)w->w, TITLE_H);
@@ -791,7 +797,7 @@ static void dock_click(int x, int y) {
     g_from = (Origin){ 1, xs[hit], ys[hit], ss[hit], ss[hit], now_ms() };
 
     static char *term[] = { "/usr/bin/xterm", "-geometry", "84x24+140+120",
-                            "-bg", "#0b1220", "-fg", "#e8edf7", "-fn", "fixed", NULL };
+                            "-bg", "#fbfcfe", "-fg", "#26313f", "-fn", "fixed", NULL };
     static char *eyes[] = { "/usr/bin/xeyes", "-geometry", "300x200+180+160", NULL };
     static char *fm[]   = { "/usr/bin/lyra-fm", NULL };
 
@@ -943,7 +949,7 @@ static void handle(XEvent *ev) {
             hop_t0[1] = now_ms();
             g_from = (Origin){ 1, xs[1], ys[1], ss[1], ss[1], now_ms() };
             static char *term[] = { "/usr/bin/xterm", "-geometry", "84x24+140+120",
-                                    "-bg", "#0b1220", "-fg", "#e8edf7", "-fn", "fixed", NULL };
+                                    "-bg", "#fbfcfe", "-fg", "#26313f", "-fn", "fixed", NULL };
             spawn(term);
         } else if (k == XKeysymToKeycode(dpy, XK_F3)) {
             restore_last();

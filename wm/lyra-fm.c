@@ -61,15 +61,15 @@ static char *prev_text;
 static char prev_name[256];
 static int prev_lines;
 
-static const u32 C_BG     = 0x0f1420;
-static const u32 C_BAR    = 0x151c2c;
-static const u32 C_LINE   = 0x232c40;
-static const u32 C_TEXT   = 0xe8edf7;
-static const u32 C_DIM    = 0x8b95ab;
-static const u32 C_SEL    = 0x1d2740;
-static const u32 C_ACCENT = 0x3a78dc;
-static const u32 C_DIR    = 0xe0b054;
-static const u32 C_FILE   = 0x9fb0cc;
+static const u32 C_BG     = 0xfbfcfe;
+static const u32 C_BAR    = 0xf5f8fc;
+static const u32 C_LINE   = 0xe4eaf3;
+static const u32 C_TEXT   = 0x1a2332;
+static const u32 C_DIM    = 0x6e7b8f;
+static const u32 C_SEL    = 0xe8f0fd;
+static const u32 C_ACCENT = 0x2f6fe0;
+static const u32 C_DIR    = 0xc98a20;
+static const u32 C_FILE   = 0x93a4b8;
 
 static long long now_ms(void) {
     struct timespec ts;
@@ -257,8 +257,8 @@ static void draw(void) {
     /* preview overlay */
     if (preview && prev_text) {
         int x0 = 36, y0 = 52, x1 = ww - 36, y1 = wh - 48;
-        fill_round(x0 - 2, y0 - 2, x1 - x0 + 4, y1 - y0 + 4, 12, 0x000000);
-        fill_round(x0, y0, x1 - x0, y1 - y0, 11, 0x0c1220);
+        fill_round_alpha(x0 - 2, y0 - 2, x1 - x0 + 4, y1 - y0 + 4, 12, 0x1a2b48, 40);
+        fill_round(x0, y0, x1 - x0, y1 - y0, 11, 0xffffff);
         stroke_round(x0, y0, x1 - x0, y1 - y0, 11, C_LINE, 255);
         draw_text_clip(x0 + 16, y0 + 16, prev_name, C_TEXT, &g_font_body,
                        x0 + 16, x1 - 16);
@@ -544,7 +544,7 @@ int main(void) {
 
     win = XCreateSimpleWindow(dpy, root, 120, 80, (unsigned)ww, (unsigned)wh,
                               0, 0, 0);
-    XStoreName(dpy, win, "文件");
+    XStoreName(dpy, win, "文件管理器");
     XSelectInput(dpy, win, ExposureMask | KeyPressMask | ButtonPressMask |
                            StructureNotifyMask | FocusChangeMask);
     Atom del = XInternAtom(dpy, "WM_DELETE_WINDOW", False);

@@ -33,16 +33,16 @@
 #include <time.h>
 #include <unistd.h>
 
-#define C_BG      rgb(8, 11, 20)
-#define C_PANEL   rgb(17, 22, 37)
-#define C_PANEL2  rgb(23, 30, 48)
-#define C_LINE    rgb(36, 45, 68)
-#define C_TEXT    rgb(232, 238, 250)
-#define C_DIM     rgb(120, 140, 175)
-#define C_ACCENT  rgb(88, 156, 240)
-#define C_GREEN   rgb(86, 196, 154)
-#define C_AMBER   rgb(222, 174, 96)
-#define C_RED     rgb(226, 112, 104)
+#define C_BG      rgb(246, 248, 252)
+#define C_PANEL   rgb(255, 255, 255)
+#define C_PANEL2  rgb(241, 245, 251)
+#define C_LINE    rgb(226, 232, 241)
+#define C_TEXT    rgb(27, 36, 50)
+#define C_DIM     rgb(109, 122, 142)
+#define C_ACCENT  rgb(47, 111, 224)
+#define C_GREEN   rgb(21, 127, 90)
+#define C_AMBER   rgb(166, 108, 12)
+#define C_RED     rgb(198, 74, 66)
 
 /* the lean atlas has no 24px face; headings fall back to 16px */
 #ifdef FONT_LEAN
@@ -79,6 +79,7 @@ static unsigned long long g_start_sectors;
 static char g_dev[32];          /* "/dev/sda" */
 static char g_part[40];         /* "/dev/sda1" or "/dev/sda2" on GPT */
 static int g_efi;               /* the live system booted through UEFI */
+static int g_mok_queued;        /* 0 enrolled, 1 queued, -1 failed */
 static unsigned long long g_part_start = PART_LBA;
 
 static const char *STEP_NAME[6] = {
@@ -168,7 +169,7 @@ static void page_bg(int step) {
 }
 
 static void card(int x, int y, int w, int h) {
-    fill_round_alpha(x + 2, y + 8, w, h, 16, rgb(0, 0, 0), 90);
+    fill_round_alpha(x + 2, y + 8, w, h, 16, rgb(26, 43, 72), 30);
     fill_round(x, y, w, h, 16, C_PANEL);
     stroke_round(x, y, w, h, 16, C_LINE, 255);
 }
@@ -203,7 +204,7 @@ static void draw_pick(void) {
         snprintf(dev, sizeof dev, "/dev/%.20s", g_disks[i].name);
         human_size(g_disks[i].bytes, sz, sizeof sz);
         draw_disk_glyph(cx + 44, iy + 21, on ? C_ACCENT : C_DIM);
-        draw_text(cx + 84, iy + 8, dev, on ? C_TEXT : rgb(200, 210, 228), &g_font_body);
+        draw_text(cx + 84, iy + 8, dev, on ? C_TEXT : rgb(84, 96, 114), &g_font_body);
         draw_text(cx + 84, iy + 34, sz, C_DIM, &g_font_small);
         if (on)
             draw_text(cx + cw - 132, iy + 20, "即将擦除", C_AMBER, &g_font_body);
@@ -223,7 +224,7 @@ static void draw_confirm(void) {
     card(cx, cy, cw, ch);
 
     /* amber warning badge */
-    fill_circle(cx + 56, cy + 58, 21, rgb(64, 50, 22));
+    fill_circle(cx + 56, cy + 58, 21, rgb(250, 240, 219));
     draw_text(cx + 47, cy + 42, "!", C_AMBER, HEADF);
     draw_text(cx + 92, cy + 24, "确定要安装到这块磁盘吗？", C_TEXT, HEADF);
     draw_text(cx + 92, cy + 64, "这一步无法撤销，磁盘上原有的数据会全部丢失。",
@@ -287,9 +288,9 @@ static void draw_mode(void) {
         if (on) fill_round(cx, y + 15, 3, 60, 2, C_ACCENT);
 
         fill_circle(cx + 42, y + 34, 9, on ? C_ACCENT : C_LINE);
-        if (on) fill_circle(cx + 42, y + 34, 3, rgb(10, 16, 30));
+        if (on) fill_circle(cx + 42, y + 34, 3, rgb(255, 255, 255));
 
-        draw_text(cx + 68, y + 16, MODE_NAME[i], on ? C_TEXT : rgb(206, 216, 234),
+        draw_text(cx + 68, y + 16, MODE_NAME[i], on ? C_TEXT : rgb(84, 96, 114),
                   &g_font_body);
         draw_text(cx + 68 + text_width(MODE_NAME[i], &g_font_body) + 14, y + 21,
                   MODE_SUB[i], C_DIM, &g_font_small);
@@ -309,13 +310,13 @@ static void draw_install_page(void) {
         int iy = cy + 72 + i * 44;
         int st = g_ui.state[i];
         if (st == 2) {
-            fill_circle(cx + 46, iy + 14, 10, rgb(24, 54, 46));
+            fill_circle(cx + 46, iy + 14, 10, rgb(226, 244, 236));
             draw_check(cx + 46, iy + 14, C_GREEN);
         } else if (st == 1) {
-            fill_circle(cx + 46, iy + 14, 10, rgb(24, 42, 74));
+            fill_circle(cx + 46, iy + 14, 10, rgb(228, 238, 252));
             fill_circle(cx + 46, iy + 14, 4, C_ACCENT);
         } else if (st == 3) {
-            fill_circle(cx + 46, iy + 14, 10, rgb(62, 28, 26));
+            fill_circle(cx + 46, iy + 14, 10, rgb(251, 233, 231));
             draw_text(cx + 41, iy + 3, "x", C_RED, &g_font_body);
         } else {
             stroke_round(cx + 38, iy + 6, 17, 17, 8, C_LINE, 255);
@@ -328,12 +329,12 @@ static void draw_install_page(void) {
             snprintf(pb, sizeof pb, "%d%%", g_ui.pct);
             draw_text(cx + cw - 92, iy, pb, C_ACCENT, &g_font_body);
         }
-        if (i < 5) fill_rect(cx + 76, iy + 26, cw - 148, 1, rgb(28, 35, 55));
+        if (i < 5) fill_rect(cx + 76, iy + 26, cw - 148, 1, rgb(234, 239, 246));
     }
 
     /* progress bar: each step owns a fifth of the track */
     int bx = cx + 76, by = cy + 344, bw = cw - 176;
-    fill_round(bx, by, bw, 8, 4, rgb(28, 35, 55));
+    fill_round(bx, by, bw, 8, 4, rgb(232, 238, 246));
     int pct = 0;
     for (int i = 0; i < 6; i++) {
         if (g_ui.state[i] == 2) pct += 100 / 6;
@@ -354,7 +355,7 @@ static void draw_done(void) {
     card(cx, cy, cw, ch);
     int mid = cx + cw / 2;
 
-    fill_circle(mid, cy + 92, 40, rgb(24, 54, 46));
+    fill_circle(mid, cy + 92, 40, rgb(226, 244, 236));
     draw_check(mid, cy + 92, C_GREEN);
 
     const char *t = "安装完成";
@@ -369,6 +370,16 @@ static void draw_done(void) {
     const char *l3 = "原来的光盘仍然可以继续使用，安装没有修改它。";
     draw_text(mid - text_width(l3, &g_font_body) / 2, cy + 266, l3, C_DIM, &g_font_body);
 
+    if (g_efi) {
+        const char *l4 =
+            g_mok_queued == 0 ? "Secure Boot：证书已写入固件，重启后可以直接启动。" :
+            g_mok_queued == 1 ? "Secure Boot：重启后在蓝色菜单选 Enroll MOK，确认后选 Reboot。" :
+                                "Secure Boot：证书未能写入，可在 MOK 界面手动登记 lyra.cer。";
+        u32 lc = g_mok_queued < 0 ? C_AMBER : C_ACCENT;
+        draw_text(mid - text_width(l4, &g_font_body) / 2, cy + 306, l4, lc,
+                  &g_font_body);
+    }
+
     hint("Enter 立即重启    Esc 留在光盘系统");
 }
 
@@ -376,7 +387,7 @@ static void draw_fail(void) {
     page_bg(2);
     int cx = 72, cy = 228, cw = g_fb.w - 144, ch = 400;
     card(cx, cy, cw, ch);
-    fill_circle(cx + 56, cy + 56, 21, rgb(62, 28, 26));
+    fill_circle(cx + 56, cy + 56, 21, rgb(251, 233, 231));
     draw_text(cx + 47, cy + 40, "!", C_RED, HEADF);
     draw_text(cx + 92, cy + 22, "安装失败", C_TEXT, HEADF);
     draw_text(cx + 92, cy + 62, g_ui.msg, C_RED, &g_font_body);
@@ -1022,6 +1033,101 @@ static int build_components(void) {
     return 0;
 }
 
+/* ------------------------------------------------------------------ */
+/* MOK: make the firmware trust the kernel we just installed           */
+/* ------------------------------------------------------------------ */
+/* The ESP carries lyra.cer, but a certificate in a file is not trust.
+   The firmware only believes MokList, and the supported way to add to it
+   from an OS is a MokNew request: shim sees the variable before it loads
+   GRUB, starts MokManager, and the person at the keyboard says yes once.
+
+   Writing MokList directly would skip that prompt, and it does not work:
+   efivarfs creates new variables with NV|BS|RT, shim deletes any MokList
+   that carries the runtime bit, and the write comes back EINVAL.
+
+   MokNew is a UEFI signature database: a 28-byte EFI_SIGNATURE_LIST
+   header, then one EFI_SIGNATURE_DATA (owner GUID + DER certificate).
+   efivarfs prefixes the value with its 4 attribute bytes, which is also
+   how the attributes are set.
+
+   MokTimeout=-1 turns off MokManager's "press any key" countdown: on
+   some firmware that countdown returns at once and the menu is gone
+   before anyone can read it. */
+
+static const u8 SHIM_GUID[16] = {
+    0x50, 0xab, 0x5d, 0x60, 0x46, 0xe0, 0x00, 0x43,
+    0xab, 0xb6, 0x3d, 0xd8, 0x10, 0xdd, 0x8b, 0x23
+};
+static const u8 X509_GUID[16] = {
+    0xa1, 0x59, 0xc0, 0xa5, 0xe4, 0x94, 0xa7, 0x4a,
+    0x87, 0xb5, 0xab, 0x15, 0x5c, 0x2b, 0xf0, 0x72
+};
+
+#define MOK_DIR  "/sys/firmware/efi/efivars"
+#define MOK_NEW  MOK_DIR "/MokNew-605dab50-e046-4300-abb6-3dd810dd8b23"
+#define MOK_LIST MOK_DIR "/MokList-605dab50-e046-4300-abb6-3dd810dd8b23"
+
+static size_t sig_list(u8 *p, const u8 *cert, size_t n) {
+    memcpy(p, X509_GUID, 16);            /* EFI_CERT_X509_GUID */
+    put32(p + 16, (u32)(28 + 16 + n));   /* SignatureListSize */
+    put32(p + 20, 0);                    /* SignatureHeaderSize */
+    put32(p + 24, (u32)(16 + n));        /* SignatureSize */
+    memcpy(p + 28, SHIM_GUID, 16);       /* owner: shim's own namespace */
+    memcpy(p + 44, cert, n);
+    return 28 + 16 + n;
+}
+
+/* already in the permanent list?  MokList holds the same signature
+   database layout, so the DER bytes appear verbatim. */
+static int mok_enrolled(const u8 *cert, size_t n) {
+    size_t len = 0;
+    u8 *p = slurp(MOK_LIST, &len);
+    if (!p) return 0;
+    int hit = 0;
+    for (size_t i = 4; i + n <= len && !hit; i++)
+        hit = memcmp(p + i, cert, n) == 0;
+    free(p);
+    return hit;
+}
+
+static int write_var(const char *path, const u8 *v, size_t len) {
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0) { dprintf(1, "mok: open %s: %s\n", path, strerror(errno)); return -1; }
+    ssize_t w = write(fd, v, len);
+    if (w != (ssize_t)len) dprintf(1, "mok: write %s: %zd %s\n", path, w, strerror(errno));
+    close(fd);
+    return w == (ssize_t)len ? 0 : -1;
+}
+
+/* returns 0 already trusted, 1 queued for one confirmation, -1 failed */
+static int mok_install(const char *cer) {
+    size_t n = 0;
+    u8 *cert = slurp(cer, &n);
+    if (!cert || n < 64 || n > 8192) { free(cert); return -1; }
+
+    if (mount("efivarfs", MOK_DIR, "efivarfs", 0, NULL) != 0 && errno != EBUSY)
+        dprintf(1, "mok: mount: %s\n", strerror(errno));
+    if (mok_enrolled(cert, n)) { free(cert); return 0; }
+
+    size_t list = 28 + 16 + n;
+    u8 *b = calloc(1, 4 + list);
+    if (!b) { free(cert); return -1; }
+    put32(b, 0x7);                       /* NV | boot service | runtime */
+    sig_list(b + 4, cert, n);
+    int rc = write_var(MOK_NEW, b, 4 + list);
+    free(b);
+    free(cert);
+    if (rc != 0) return -1;
+
+    /* MokManager's "press any key" countdown reads ConIn, and on machines
+       where that returns immediately the menu is gone before anyone sees
+       it.  -1 means "no countdown": the menu waits for a decision. */
+    u8 t[8] = { 7, 0, 0, 0, 0xff, 0xff, 0xff, 0xff };
+    (void)write_var(MOK_DIR "/MokTimeout-605dab50-e046-4300-abb6-3dd810dd8b23",
+                    t, sizeof t);
+    return 1;
+}
+
 static int install(const char *src_dir) {
     snprintf(g_dev, sizeof g_dev, "/dev/%s", g_disks[g_ui.sel].name);
     g_start_sectors = g_disks[g_ui.sel].sectors;
@@ -1210,6 +1316,10 @@ static int install(const char *src_dir) {
         }
         fsync(dev);
         close(dev);
+
+        /* The disk is bootable either way; this only decides whether the
+           first Secure Boot boot stops at a prompt or at GRUB. */
+        g_mok_queued = mok_install(EFI_SRC "/lyra.cer");
     }
     set_step(5, 2, 100);
     return 0;
