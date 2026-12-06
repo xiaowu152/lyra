@@ -538,15 +538,21 @@ static int x_session(void) {
     if (ndev == 0) return 0;
 
     /* The screen belongs to X from here on, so the console stops claiming
-       it: back to text mode, and graphics mode again when we return. */
+       it: back to text mode, and back to graphics on every way out -
+       including the ones where the session never started.  A console left
+       in text mode is not harmless: fbcon paints over the framebuffer
+       desktop, and the X.log tail we print when the server fails lands on
+       top of the desk.  That looks like a terminal, not like a desktop. */
     int tty = open("/dev/tty0", O_RDWR);
     if (tty >= 0) ioctl(tty, KDSETMODE, KD_TEXT);
+
+    int r = 0;                  /* what main() reads: 0 none, 1 desktop, 2 installer */
 
     char *xargv[] = { "Xorg", ":0", "-nolisten", "tcp", "-keeptty",
                       "-config", "/tmp/xorg.conf",
                       "-logfile", "/tmp/X.log", NULL };
     pid_t x = spawn_console("/usr/lib/xorg/Xorg", xargv, NULL);
-    if (x < 0) return 0;
+    if (x < 0) goto out;
 
     /* wait for the socket rather than for a number of seconds: a fast
        machine should not stare at a still frame for four of them */
@@ -557,7 +563,7 @@ static int x_session(void) {
         if (waitpid(x, &st, WNOHANG) == x) {
             dbg("Xorg exited before the socket: %d\n", st);
             (void)!system("tail -n 24 /tmp/X.log > /dev/console 2>&1");
-            return 0;
+            goto out;
         }
         usleep(50000);
     }
@@ -566,33 +572,62 @@ static int x_session(void) {
         waitpid(x, NULL, 0);
         dbg("X did not come up\n");
         (void)!system("tail -n 24 /tmp/X.log > /dev/console 2>&1");
-        return 0;
+        goto out;
     }
     dbg("X is up\n");
 
-    /* X picks a VT of its own, and it is not the one the console is on.
-       Follow it there, or the screen keeps showing our desktop while the
-       server draws into a VT nobody is looking at. */
-    int vtno = 2;
-    FILE *lg = fopen("/tmp/X.log", "r");
-    if (lg) {
-        char line[256];
-        while (fgets(line, sizeof line, lg))
-            if (sscanf(line, "(%*[^)]) using VT number %d", &vtno) == 1) break;
-        fclose(lg);
+    /* X claims a VT of its own and activates it before it creates the
+       socket, so right now the console is already looking at the server.
+       Ask the console which VT that is.  The old code scraped
+       "using VT number N" out of X.log: the log grew a timestamp prefix,
+       the sscanf never matched, and init went to VT 2 whatever the server
+       had picked - a text console in front of a desktop drawing into a
+       VT nobody was looking at.  That is indistinguishable from
+       "X did not start". */
+    int vtno = -1;
+    if (tty >= 0) {
+        struct vt_stat vs;
+        if (ioctl(tty, VT_GETSTATE, &vs) == 0 && vs.v_active > 0)
+            vtno = vs.v_active;
     }
+    if (vtno < 1) vtno = 2;     /* no answer from the console: X's usual choice */
     if (tty >= 0 && vtno > 1) {
         ioctl(tty, VT_ACTIVATE, vtno);
         ioctl(tty, VT_WAITACTIVE, vtno);
     }
     dbg("X on VT %d\n", vtno);
 
+    /* The VTs that are not X's are bare consoles: text mode, no getty, no
+       shell, nothing that answers a keystroke.  Ctrl+Alt+F1 was a door with
+       no handle, because nothing had ever said which VT the desktop was on.
+       Write the way back on every one of them.  fbcon carries one 8x16
+       ASCII face, so this is the single place in Lyra that speaks English. */
+    {
+        char hint[192];
+        int n = snprintf(hint, sizeof hint,
+                         "\nLyra: the X session is on VT%d.\n"
+                         "Ctrl+Alt+F%d goes back to the desktop.\n"
+                         "F1 in the window manager ends the session and returns\n"
+                         "to the framebuffer desktop; X there starts it again.\n\n",
+                         vtno, vtno);
+        for (int i = 1; i <= 4; i++) {
+            if (i == vtno) continue;
+            char p[16];
+            snprintf(p, sizeof p, "/dev/tty%d", i);
+            int fd = open(p, O_WRONLY | O_NOCTTY);
+            if (fd >= 0) {
+                if (n > 0) (void)!write(fd, hint, n);
+                close(fd);
+            }
+        }
+    }
+
     char *wargv[] = { "lyra-wm", NULL };
     pid_t w = spawn_console("/usr/bin/lyra-wm", wargv, "/tmp/wm.log");
     if (w < 0) {
         kill(x, SIGTERM);
         waitpid(x, NULL, 0);
-        return 0;
+        goto out;
     }
 
     int st;
@@ -600,17 +635,19 @@ static int x_session(void) {
     kill(x, SIGTERM);
     waitpid(x, &st, 0);
     dbg("X session over (wm status %d)\n", st);
-    int want_install = access("/tmp/wm.install", F_OK) == 0;
-    if (want_install) unlink("/tmp/wm.install");
+    r = access("/tmp/wm.install", F_OK) == 0 ? 2 : 1;
+    if (r == 2) unlink("/tmp/wm.install");
 
-    /* the screen was X's for a while; take the framebuffer back */
+out:
+    /* the screen was X's for a while - or the server never took it; either
+       way the framebuffer desktop gets it back, in graphics mode */
     if (tty >= 0) {
         ioctl(tty, VT_ACTIVATE, 1);
         ioctl(tty, VT_WAITACTIVE, 1);
         ioctl(tty, KDSETMODE, KD_GRAPHICS);
         close(tty);
     }
-    return want_install ? 2 : 1;
+    return r;
 }
 
 static void handle_keys(int fd, Term *t, int *shift, int *ctrl, int *any, int active) {
@@ -722,17 +759,21 @@ int main(void) {
     /* the graphical desktop, if this disc carries one; whatever happens,
        the framebuffer desktop below is still there afterwards */
     int xr = x_session();
+    /* The key that ended the session is still sitting in the input
+       queue; without this drain the desktop immediately reads it as
+       "open a shell" and the user lands in a terminal they did not
+       ask for. */
     if (xr) {
-        /* The key that ended the session is still sitting in the input
-           queue; without this drain the desktop immediately reads it as
-           "open a shell" and the user lands in a terminal they did not
-           ask for. */
         struct input_event ev;
         while (read(kbd, &ev, sizeof ev) == (ssize_t)sizeof ev) { }
-        draw_splash();
-        fb_flush();
-        if (mouse >= 0 && fb_cursor_x() < 0) fb_cursor_warp(g_fb.w / 2, g_fb.h / 2);
     }
+    /* Repaint whether or not a session happened.  When X failed, init had
+       printed the tail of /tmp/X.log on the console - in text mode, over
+       the desk - and then gone back to graphics with that text still on
+       the framebuffer.  One blit is cheaper than a desktop nobody can see. */
+    draw_splash();
+    fb_flush();
+    if (mouse >= 0 && fb_cursor_x() < 0) fb_cursor_warp(g_fb.w / 2, g_fb.h / 2);
     if (xr == 2) {
         installer_run(kbd);
         draw_splash();
