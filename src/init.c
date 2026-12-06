@@ -180,7 +180,7 @@ static void gather_info(void) {
     /* DRM fbdev devices are named "<driver>drmfb"; the suffix is noise */
     char *drm = strstr(S.fbname, "drmfb");
     if (drm && drm != S.fbname) *drm = 0;
-    snprintf(S.disp, sizeof S.disp, "%dx%d · %s", g_fb.w, g_fb.h, S.fbname);
+    snprintf(S.disp, sizeof S.disp, "%d×%d · %s", g_fb.w, g_fb.h, S.fbname);
     strcpy(S.net, "未启用");
 }
 
