@@ -336,15 +336,15 @@ static void input_setup(void) {
 /* ------------------------------------------------------------------ */
 /* palette                                                             */
 /* ------------------------------------------------------------------ */
-#define C_BG        rgb(250, 251, 254)
-#define C_BG2       rgb(232, 238, 248)
-#define C_CARD      rgb(255, 255, 255)
-#define C_CARD_TOP  rgb(244, 247, 252)
-#define C_LINE      rgb(226, 232, 241)
-#define C_TEXT      rgb(27, 36, 50)
-#define C_DIM       rgb(109, 122, 142)
-#define C_ACCENT    rgb(47, 111, 224)
-#define C_GREEN     rgb(21, 127, 90)
+#define C_BG        rgb(10, 13, 24)
+#define C_BG2       rgb(21, 27, 45)
+#define C_CARD      rgb(16, 21, 36)
+#define C_CARD_TOP  rgb(23, 29, 48)
+#define C_LINE      rgb(42, 52, 78)
+#define C_TEXT      rgb(228, 234, 248)
+#define C_DIM       rgb(124, 138, 168)
+#define C_ACCENT    rgb(96, 156, 236)
+#define C_GREEN     rgb(86, 196, 154)
 
 static void draw_dots(int x, int y) {
     fill_round(x, y, 11, 11, 6, rgb(235, 96, 92));
@@ -367,11 +367,11 @@ static void draw_splash(void) {
 
     /* branch badge: latest blue, stable green, minimal amber */
     u32 bc = !strcmp(VARIANT_BRANCH, "stable")  ? rgb(86, 196, 154)
-           : !strcmp(VARIANT_BRANCH, "minimal") ? rgb(166, 108, 12)
+           : !strcmp(VARIANT_BRANCH, "minimal") ? rgb(212, 168, 96)
            : rgb(96, 156, 236);
     int bw = text_width(VARIANT_BRANCH, &g_font_small) + 22;
     int bx = g_fb.w - 34 - tw - 16 - bw;
-    fill_round(bx, 61, bw, 21, 10, rgb(240, 244, 250));
+    fill_round(bx, 61, bw, 21, 10, rgb(24, 31, 50));
     stroke_round(bx, 61, bw, 21, 10, bc, 110);
     fill_circle(bx + 11, 71, 3, bc);
     draw_text(bx + 19, 64, VARIANT_BRANCH, bc, &g_font_small);
@@ -400,21 +400,21 @@ static void draw_splash(void) {
     for (int i = 0; i < 7; i++) {
         draw_text(x + 40, ry, keys[i], C_DIM, &g_font_body);
         draw_text(x + 132, ry, vals[i], i == 0 ? C_GREEN : C_TEXT, &g_font_body);
-        if (i < 6) fill_rect(x + 40, ry + 30, w - 80, 1, rgb(234, 239, 246));
+        if (i < 6) fill_rect(x + 40, ry + 30, w - 80, 1, rgb(28, 35, 55));
         ry += 36;
     }
 
     /* dock */
     int dw = 356, dh = 62, dx = (g_fb.w - dw) / 2, dy = g_fb.h - 108;
-    fill_round(dx, dy, dw, dh, 20, rgb(255, 255, 255));
-    stroke_round(dx, dy, dw, dh, 20, rgb(215, 223, 235), 255);
+    fill_round(dx, dy, dw, dh, 20, rgb(17, 22, 37));
+    stroke_round(dx, dy, dw, dh, 20, rgb(38, 47, 70), 255);
     u32 cols[5] = { rgb(58, 120, 220), rgb(58, 180, 140), rgb(140, 110, 220),
                     rgb(220, 150, 70), rgb(90, 100, 125) };
     static const int dock_glyph[5] = { ICON_GLOBE, ICON_TERM, ICON_FOLDER,
                                        ICON_WIFI, ICON_GEAR };
     for (int i = 0; i < 5; i++) {
         int ix = dx + 22 + i * 64;
-        fill_round_alpha(ix + 1, dy + 13, 40, 40, 12, rgb(26, 43, 72), 45);
+        fill_round_alpha(ix + 1, dy + 13, 40, 40, 12, rgb(0, 0, 0), 90);
         fill_round(ix, dy + 11, 40, 40, 12, cols[i]);
         fill_round_alpha(ix, dy + 11, 40, 40, 12, rgb(255, 255, 255), 16);
         icon_draw_center(dock_glyph[i], 28, ix + 20, dy + 31, rgb(255, 255, 255), 255);
@@ -435,9 +435,9 @@ static void draw_splash(void) {
 #define CELL_H 17
 
 static void draw_term_frame(Term *t) {
-    fb_clear(rgb(251, 252, 254));
-    fill_rect(0, 0, g_fb.w, 48, rgb(255, 255, 255));
-    fill_rect(0, 47, g_fb.w, 1, rgb(230, 236, 244));
+    fb_clear(rgb(8, 10, 18));
+    fill_rect(0, 0, g_fb.w, 48, rgb(19, 24, 39));
+    fill_rect(0, 47, g_fb.w, 1, rgb(36, 45, 68));
     draw_dots(20, 19);
     draw_text(90, 13, "Lyra 终端 — /bin/sh", C_TEXT, &g_font_body);
     char kbuf[128];
@@ -445,9 +445,9 @@ static void draw_term_frame(Term *t) {
     const char *kstr = kbuf;
     int kw = text_width(kstr, &g_font_small);
     draw_text(g_fb.w - kw - 24, 18, kstr, C_DIM, &g_font_small);
-    fill_rect(0, 48, g_fb.w, g_fb.h - 48, rgb(251, 252, 254));
+    fill_rect(0, 48, g_fb.w, g_fb.h - 48, rgb(8, 10, 18));
     fill_rect(TERM_X - 6, TERM_Y - 6, t->cols * CELL_W + 12,
-              t->rows * CELL_H + 12, rgb(255, 255, 255));
+              t->rows * CELL_H + 12, rgb(12, 15, 26));
     term_draw(t, TERM_X, TERM_Y, CELL_W, CELL_H, 1);
 }
 

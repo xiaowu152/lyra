@@ -30,13 +30,13 @@
 #include <sys/stat.h>
 #include <linux/input.h>
 
-#define C_BG      rgb(250, 251, 254)
-#define C_BG2     rgb(232, 238, 248)
-#define C_TEXT    rgb(27, 36, 50)
-#define C_DIM     rgb(109, 122, 142)
-#define C_LINE    rgb(226, 232, 241)
-#define C_ACCENT  rgb(47, 111, 224)
-#define C_FIELD   rgb(246, 249, 253)
+#define C_BG      rgb(8, 10, 18)
+#define C_BG2     rgb(17, 22, 38)
+#define C_TEXT    rgb(232, 238, 250)
+#define C_DIM     rgb(122, 138, 172)
+#define C_LINE    rgb(42, 52, 78)
+#define C_ACCENT  rgb(88, 156, 240)
+#define C_FIELD   rgb(18, 24, 40)
 #define C_WHITE   rgb(255, 255, 255)
 
 /* ------------------------------------------------------------------ */
@@ -246,9 +246,9 @@ static int g_fx, g_fy, g_fw, g_fh = 44;
    without the user typing, so it lives outside draw_login's arguments. */
 static char g_msg[96] = "输入密码 · 回车解锁";
 static u32  g_msgc;
-#define MSG_DIM   rgb(109, 122, 142)
-#define MSG_WARN  rgb(198, 74, 66)
-#define MSG_OK    rgb(21, 127, 90)
+#define MSG_DIM   rgb(96, 110, 142)
+#define MSG_WARN  rgb(226, 132, 120)
+#define MSG_OK    rgb(86, 196, 154)
 
 static void field_geom(void) {
     int w = g_fb.w / 3;
@@ -543,7 +543,7 @@ void boot_reveal(void) {
     if (!snap) return;
     memcpy(snap, g_fb.buf, sz);
     for (int i = 0; i <= 6; i++) {
-        fb_clear(C_BG);
+        fb_clear(rgb(0, 0, 0));
         blit_scaled(snap, W, H, 0, 0, W, H, 255 * i / 6, 0, 0);
         fb_flush();
         usleep(13000);

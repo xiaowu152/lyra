@@ -214,7 +214,7 @@ int term_pump(Term *t) {
 }
 
 void term_draw(Term *t, int x, int y, int cellw, int cellh, int cursor) {
-    const u32 fg = rgb(38, 49, 63);
+    const u32 fg = rgb(205, 214, 235);
     for (int r = 0; r < t->rows; r++) {
         int last = t->cols - 1;
         while (last >= 0 && (t->ch[r][last] == ' ' || t->ch[r][last] == 0 ||
@@ -230,7 +230,7 @@ void term_draw(Term *t, int x, int y, int cellw, int cellh, int cursor) {
     }
     if (cursor) {
         fill_rect(x + t->cx * cellw, y + t->cy * cellh + cellh - 2,
-                  cellw, 2, rgb(47, 111, 224));
+                  cellw, 2, rgb(96, 156, 236));
     }
     t->dirty = 0;
 }

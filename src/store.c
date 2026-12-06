@@ -29,16 +29,16 @@
 #define HEADF (&g_font_head)
 #endif
 
-#define C_BG      rgb(246, 248, 252)
-#define C_PANEL   rgb(255, 255, 255)
-#define C_PANEL2  rgb(241, 245, 251)
-#define C_LINE    rgb(226, 232, 241)
-#define C_TEXT    rgb(27, 36, 50)
-#define C_DIM     rgb(109, 122, 142)
-#define C_ACCENT  rgb(47, 111, 224)
-#define C_GREEN   rgb(21, 127, 90)
-#define C_AMBER   rgb(166, 108, 12)
-#define C_RED     rgb(198, 74, 66)
+#define C_BG      rgb(8, 11, 20)
+#define C_PANEL   rgb(17, 22, 37)
+#define C_PANEL2  rgb(23, 30, 48)
+#define C_LINE    rgb(36, 45, 68)
+#define C_TEXT    rgb(232, 238, 250)
+#define C_DIM     rgb(120, 140, 175)
+#define C_ACCENT  rgb(88, 156, 240)
+#define C_GREEN   rgb(86, 196, 154)
+#define C_AMBER   rgb(222, 174, 96)
+#define C_RED     rgb(226, 112, 104)
 
 typedef struct {
     char name[24];
@@ -133,7 +133,7 @@ static void human(unsigned long b, char *out, int n) {
 }
 
 static void card(int x, int y, int w, int h, int r) {
-    fill_round_alpha(x + 2, y + 8, w, h, r, rgb(26, 43, 72), 30);
+    fill_round_alpha(x + 2, y + 8, w, h, r, rgb(0, 0, 0), 90);
     fill_round(x, y, w, h, r, C_PANEL);
     stroke_round(x, y, w, h, r, C_LINE, 255);
 }
@@ -181,7 +181,7 @@ static void draw_page(void) {
             fill_round(cx + 16, y - 6, cw - 32, row - 8, 10, C_PANEL2);
             fill_round(cx + 16, y + 4, 3, row - 28, 2, C_ACCENT);
         }
-        u32 namec = on ? C_TEXT : rgb(84, 96, 114);
+        u32 namec = on ? C_TEXT : rgb(206, 216, 234);
         draw_text(cx + 32, y, item[idx].label, namec, &g_font_body);
         draw_text(cx + 32, y + 20, item[idx].name, C_DIM, &g_font_small);
         draw_text(cx + 190, y, item[idx].desc, on ? C_TEXT : C_DIM, &g_font_body);

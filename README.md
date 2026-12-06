@@ -3,13 +3,12 @@
 > **1.1** · 2026-12-06
 >
 > UEFI 能装到硬盘了——GPT、64 MB ESP、和光盘同一条签名链；桌面上多了文件管理器；
-> 整个界面换成了白底浅色，安装器还会把证书排进固件，Secure Boot 机器重启只需确认一次。
+> 安装器会把证书排进固件，Secure Boot 机器重启只需确认一次。
 > X11、自己写的窗口管理器、会动的 dock、密码登录、DHCP、AHCI / NVMe / USB 驱动
 > 都和 1.0 一样。没有 udev、没有无线、没有合成器，具体边界见
 > [已知限制](#已知限制)。
 
-同一个系统，三个分支。脸是自己的——白底浅色的启动页、文件管理器、安装器、组件目录，
-11px 与 14px 两套 4-bit 抗锯齿字库，都是自绘的；
+同一个系统，三个分支。脸是自己的——启动画面、4-bit 抗锯齿字库、终端手感，都是自绘的；
 心是 Linux 的——内核、驱动、网络栈、文件系统全部现成，一行内核代码都不用自己写。
 
 | 分支 | 内核 | ISO | 定位 |
@@ -630,10 +629,7 @@ framebuffer 桌面（`minimal` 登录后就是它，`latest`/`stable` 按 `F1` �
 网络实测 `minimal-net.png`，HTTPS 实测 `minimal-https.png`，以及带主题的 GRUB 菜单
 `grub-theme.png`。
 
-白底主题的实测截图在 `shots/1.1/`：登录页 `01-login.png`、X 桌面 `02-desktop.png`、
-文件管理器 `03-file-manager.png`、安装确认 `04-install-confirm.png`、组件目录
-`05-store.png`、首次启动的 MOK 菜单 `06-mok.png`、安装完成 `07-install-done.png`、
-选盘页 `08-install-pick.png`。
+MOK 首次启动的菜单在 `shots/1.1/05-mok.png`。
 
 ## 一个踩过的坑
 

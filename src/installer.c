@@ -33,16 +33,16 @@
 #include <time.h>
 #include <unistd.h>
 
-#define C_BG      rgb(246, 248, 252)
-#define C_PANEL   rgb(255, 255, 255)
-#define C_PANEL2  rgb(241, 245, 251)
-#define C_LINE    rgb(226, 232, 241)
-#define C_TEXT    rgb(27, 36, 50)
-#define C_DIM     rgb(109, 122, 142)
-#define C_ACCENT  rgb(47, 111, 224)
-#define C_GREEN   rgb(21, 127, 90)
-#define C_AMBER   rgb(166, 108, 12)
-#define C_RED     rgb(198, 74, 66)
+#define C_BG      rgb(8, 11, 20)
+#define C_PANEL   rgb(17, 22, 37)
+#define C_PANEL2  rgb(23, 30, 48)
+#define C_LINE    rgb(36, 45, 68)
+#define C_TEXT    rgb(232, 238, 250)
+#define C_DIM     rgb(120, 140, 175)
+#define C_ACCENT  rgb(88, 156, 240)
+#define C_GREEN   rgb(86, 196, 154)
+#define C_AMBER   rgb(222, 174, 96)
+#define C_RED     rgb(226, 112, 104)
 
 /* the lean atlas has no 24px face; headings fall back to 16px */
 #ifdef FONT_LEAN
@@ -169,7 +169,7 @@ static void page_bg(int step) {
 }
 
 static void card(int x, int y, int w, int h) {
-    fill_round_alpha(x + 2, y + 8, w, h, 16, rgb(26, 43, 72), 30);
+    fill_round_alpha(x + 2, y + 8, w, h, 16, rgb(0, 0, 0), 90);
     fill_round(x, y, w, h, 16, C_PANEL);
     stroke_round(x, y, w, h, 16, C_LINE, 255);
 }
@@ -204,7 +204,7 @@ static void draw_pick(void) {
         snprintf(dev, sizeof dev, "/dev/%.20s", g_disks[i].name);
         human_size(g_disks[i].bytes, sz, sizeof sz);
         draw_disk_glyph(cx + 44, iy + 21, on ? C_ACCENT : C_DIM);
-        draw_text(cx + 84, iy + 8, dev, on ? C_TEXT : rgb(84, 96, 114), &g_font_body);
+        draw_text(cx + 84, iy + 8, dev, on ? C_TEXT : rgb(200, 210, 228), &g_font_body);
         draw_text(cx + 84, iy + 34, sz, C_DIM, &g_font_small);
         if (on)
             draw_text(cx + cw - 132, iy + 20, "即将擦除", C_AMBER, &g_font_body);
@@ -224,7 +224,7 @@ static void draw_confirm(void) {
     card(cx, cy, cw, ch);
 
     /* amber warning badge */
-    fill_circle(cx + 56, cy + 58, 21, rgb(250, 240, 219));
+    fill_circle(cx + 56, cy + 58, 21, rgb(64, 50, 22));
     draw_text(cx + 47, cy + 42, "!", C_AMBER, HEADF);
     draw_text(cx + 92, cy + 24, "确定要安装到这块磁盘吗？", C_TEXT, HEADF);
     draw_text(cx + 92, cy + 64, "这一步无法撤销，磁盘上原有的数据会全部丢失。",
@@ -288,9 +288,9 @@ static void draw_mode(void) {
         if (on) fill_round(cx, y + 15, 3, 60, 2, C_ACCENT);
 
         fill_circle(cx + 42, y + 34, 9, on ? C_ACCENT : C_LINE);
-        if (on) fill_circle(cx + 42, y + 34, 3, rgb(255, 255, 255));
+        if (on) fill_circle(cx + 42, y + 34, 3, rgb(10, 16, 30));
 
-        draw_text(cx + 68, y + 16, MODE_NAME[i], on ? C_TEXT : rgb(84, 96, 114),
+        draw_text(cx + 68, y + 16, MODE_NAME[i], on ? C_TEXT : rgb(206, 216, 234),
                   &g_font_body);
         draw_text(cx + 68 + text_width(MODE_NAME[i], &g_font_body) + 14, y + 21,
                   MODE_SUB[i], C_DIM, &g_font_small);
@@ -310,13 +310,13 @@ static void draw_install_page(void) {
         int iy = cy + 72 + i * 44;
         int st = g_ui.state[i];
         if (st == 2) {
-            fill_circle(cx + 46, iy + 14, 10, rgb(226, 244, 236));
+            fill_circle(cx + 46, iy + 14, 10, rgb(24, 54, 46));
             draw_check(cx + 46, iy + 14, C_GREEN);
         } else if (st == 1) {
-            fill_circle(cx + 46, iy + 14, 10, rgb(228, 238, 252));
+            fill_circle(cx + 46, iy + 14, 10, rgb(24, 42, 74));
             fill_circle(cx + 46, iy + 14, 4, C_ACCENT);
         } else if (st == 3) {
-            fill_circle(cx + 46, iy + 14, 10, rgb(251, 233, 231));
+            fill_circle(cx + 46, iy + 14, 10, rgb(62, 28, 26));
             draw_text(cx + 41, iy + 3, "x", C_RED, &g_font_body);
         } else {
             stroke_round(cx + 38, iy + 6, 17, 17, 8, C_LINE, 255);
@@ -329,12 +329,12 @@ static void draw_install_page(void) {
             snprintf(pb, sizeof pb, "%d%%", g_ui.pct);
             draw_text(cx + cw - 92, iy, pb, C_ACCENT, &g_font_body);
         }
-        if (i < 5) fill_rect(cx + 76, iy + 26, cw - 148, 1, rgb(234, 239, 246));
+        if (i < 5) fill_rect(cx + 76, iy + 26, cw - 148, 1, rgb(28, 35, 55));
     }
 
     /* progress bar: each step owns a fifth of the track */
     int bx = cx + 76, by = cy + 344, bw = cw - 176;
-    fill_round(bx, by, bw, 8, 4, rgb(232, 238, 246));
+    fill_round(bx, by, bw, 8, 4, rgb(28, 35, 55));
     int pct = 0;
     for (int i = 0; i < 6; i++) {
         if (g_ui.state[i] == 2) pct += 100 / 6;
@@ -355,7 +355,7 @@ static void draw_done(void) {
     card(cx, cy, cw, ch);
     int mid = cx + cw / 2;
 
-    fill_circle(mid, cy + 92, 40, rgb(226, 244, 236));
+    fill_circle(mid, cy + 92, 40, rgb(24, 54, 46));
     draw_check(mid, cy + 92, C_GREEN);
 
     const char *t = "安装完成";
@@ -387,7 +387,7 @@ static void draw_fail(void) {
     page_bg(2);
     int cx = 72, cy = 228, cw = g_fb.w - 144, ch = 400;
     card(cx, cy, cw, ch);
-    fill_circle(cx + 56, cy + 56, 21, rgb(251, 233, 231));
+    fill_circle(cx + 56, cy + 56, 21, rgb(62, 28, 26));
     draw_text(cx + 47, cy + 40, "!", C_RED, HEADF);
     draw_text(cx + 92, cy + 22, "安装失败", C_TEXT, HEADF);
     draw_text(cx + 92, cy + 62, g_ui.msg, C_RED, &g_font_body);
