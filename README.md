@@ -211,9 +211,15 @@ LYRA_DEB_CACHE=/path/to/debs tools/fetch-x11.sh   # 用现成的 deb 缓存
 1. 把 `/dev/tty0` 从 `KD_GRAPHICS` 放回 `KD_TEXT`——控制台不松手，X 的那次 VT
    切换就永远等不到
 2. fork `Xorg :0 -keeptty`，**等 `/tmp/.X11-unix/X0` 出现**，而不是睡固定秒数
-3. 从 `/tmp/X.log` 里读出 X 选了哪个 VT，自己切过去（X 不会替别人切）
+3. 用 `VT_GETSTATE` 问控制台 X 现在在哪个 VT，切过去（X 不会替别人切）。以前
+   是去 `X.log` 里 grep `using VT number N`——日志一加时间戳前缀就再也匹配不上，
+   于是不管 X 在哪都往 VT2 切
 4. fork `lyra-wm`，等它退出；它退出就等于会话结束
-5. 切回 VT1、重新 `KD_GRAPHICS`、重画 framebuffer 桌面
+5. 切回 VT1、重新 `KD_GRAPHICS`、重画 framebuffer 桌面。X 没起来的那几条路上
+   也做同样的事，否则控制台停在文本模式，fbcon 会把桌面当字符画盖住
+
+这段话在 X 起来之后也写进每个不属于 X 的 VT：`Ctrl+Alt+F1` 落到的是一个裸
+控制台，没有 getty 也没有 shell，至少得有一行字说清 X 在第几屏、怎么回去。
 
 X 起不来的时候（没有 `vendor/x11`、或者服务器自己退了）这一段直接跳过，
 下面的 framebuffer 桌面照常工作——`minimal` 分支就是这么跑的。
@@ -704,8 +710,10 @@ nano 在 Lyra 终端里 `03-nano.png`、F5 关动画 `04-anim-off.png`、X 桌�
 - Secure Boot 下 GRUB 是 Canonical 的 2.12；主题、配置、内核是 Lyra 的，
   引导器本身不是我们编的
 - 没有合成器：窗口不能半透明，也没有阴影
-- `Ctrl+Alt+F1` / `Ctrl+Alt+F2` 在 X 与 framebuffer 桌面之间切 VT，这是
-  Xorg 自带的行为，不是我们配的
+- X 占一个新 VT（`VT_OPENQRY` 给的第一个空闲的，通常是 VT2）。`Ctrl+Alt+F1`
+  只是回到 VT1 那个裸控制台：没有 getty、没有 shell，屏幕上写着 X 在第几个
+  VT；`Ctrl+Alt+F2` 回到桌面。要退出会话、回 framebuffer 桌面，按窗口管理器
+  里的 `F1`，不是切 VT
 
 ## 致谢
 
