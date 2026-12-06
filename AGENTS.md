@@ -1,0 +1,113 @@
+# AGENTS.md
+
+给接手 Lyra 的 AI / 自动化流水线。**先读完再动文件。** 这份文档是约束，不是建议。
+
+---
+
+## 0. 项目是什么
+
+Lyra 是一个自己画界面的小发行版。PID 1、登录页、桌面、窗口管理器、文件管理器、
+安装器、组件目录、字体渲染，全是 `src/` 和 `wm/` 里的 C 代码；内核、BusyBox、
+Xorg、GRUB 是别人的二进制。三个分支共用同一份源码，差异只在 `variants/*.mk`。
+
+- `latest` — Arch 7.3.6 内核 + X11，约 53 MB
+- `stable` — Arch 6.18 LTS + X11，约 52 MB
+- `minimal` — 自建 6.18 tinyconfig，无 X，约 19 MB
+
+## 1. 三条硬约束
+
+1. **不换骨头。** 内核、busybox、Xorg、GRUB、shim 都是上游的，我们只写"脸"和安装逻辑。
+   不要提议"自己写内核/自己写 X"。
+2. **不扩大改动范围。** 用户说"文件管理器太黑"就只动文件管理器，不要顺手把全系统刷白。
+   2026-12-06 干过一次，被要求整份回退，代价是两个提交和一次全量重编。
+   改动前先问自己：这句话的主语是谁？
+3. **不把秘密写进仓库。** `keys/*.key`、PAT、token、原始对话记录，一律不进 git。
+   聊天里出现过 token，就等于泄露，要提醒用户撤销。
+
+## 2. 用户偏好（从真实对话里总结，别当耳旁风）
+
+- 中文，短句，先给结论。不要"首先/其次/综上所述"。
+- 讨厌过度设计和不请自来的"优化"。他说的范围就是范围。
+- 要实测证据：截图、串口日志、`sha256sum -c`。不接受"应该能行"。
+- 会玩谐音梗（"没有文件管理器" = 软件很少），也会突然切技术问题；
+  跟着他的节奏走，别硬拉回上一话题。
+- 他骂"不符合人类审美"时，回退比解释有用。
+- 不要碰他 GitHub 上的其他仓库，只碰 `xiaowu152/lyra`。
+
+## 3. 构建与验证
+
+```sh
+VARIANT=latest tools/build.sh      # -> lyra-latest.iso（stable / minimal 同理）
+make -s VARIANT=latest wm fm       # 只重编 WM 和文件管理器
+```
+
+- 编译产物在 `build/$VARIANT/`，ISO 在仓库根目录，`dist/` 才是发布件（已 gitignore）。
+- GUI 快速迭代可以不开 QEMU：`Xvfb :99` + `build/latest/lyra-wm` + `lyra-fm`，
+  `import -window root` 截图。wm/fm 是普通 X 客户端。
+- 整机验证用 QEMU：`tools/shot.sh` 起 BIOS 盘；UEFI 用 OVMF pflash
+  （`/usr/share/OVMF/OVMF_CODE_4M.fd` + 自己的 VARS 副本），Secure Boot 用 `.ms.fd` 变量。
+- 装盘自动化脚本目前在 `/tmp`（test-uefi-install2.py 一类），没进仓库；
+  要复用就照它的节奏：等 "login page" → 输密码 → `F4` 进安装器 → 回车三次。
+- 关闭 QEMU 用 `-monitor` 的 `quit`，别 SIGTERM：OVMF 的变量写入是
+  fault-tolerant 事务，硬杀会让下一次启动看到回滚状态，白白怀疑代码。
+
+## 4. 代码地图
+
+| 文件 | 职责 |
+|---|---|
+| `src/init.c` | PID 1：挂载、模块、DHCP、登录后进 X、framebuffer 桌面、终端 |
+| `src/boot.c` | 开机 logo、缩小左滑转场、登录页与密码 |
+| `src/installer.c` | 安装器：GPT/FAT32/ESP/ext2/grub.cfg/MOK 排队 |
+| `src/store.c` | 组件目录（P 键） |
+| `src/term.c` | ANSI 子集终端；只支持单色前景 |
+| `src/fb.c` `font.c` `icons.c` | 画布、4-bit 抗锯齿字库、图标 |
+| `wm/lyra-wm.c` | 窗口管理器；唯一动态链接 libX11 的二进制 |
+| `wm/lyra-fm.c` | 文件管理器；同样自绘，g_fb 指向 XImage |
+| `variants/*.mk` | 分支变量：内核、字体档、是否带 X11、ISO 名 |
+
+## 5. 设计语言（别自作主张）
+
+- 深色底是既定风格：桌面 `#080A12→#111626`，卡片 `#101524`，正文 `#E8EEFA`。
+  2026-12-06 试过整套白底，被否决，已回退（`1e70fa3`）。不要再提议全局换肤。
+- 强调色 `#589CF0`；成功 `#56C49A`；警告 `#DEAE60`；错误 `#E27068`。
+- **`g_font_small`（11px）没有 CJK 字形。** 任何中文都必须用 `g_font_body`（14px），
+  否则显示为空白。窗口标题就踩过这个坑。
+- `draw_text(x, y)` 的 `y` 不是顶边，是基线附近；排版后必须截图核对，不要靠算。
+- 圆角、间距、dock 尺寸都有常量，改之前先看同文件里相邻元素怎么摆。
+
+## 6. Secure Boot 的事实（别重新发明）
+
+- 链：固件 db（Microsoft UEFI CA 2011）→ Ubuntu 的 shim（微软签）→ Canonical 的
+  GRUB → Lyra 签的内核。前两环我们无法自己签；微软不给个人项目签 shim。
+- 安装器写完 ESP 后，会写 `MokNew` 排队 + `MokTimeout = -1`，重启进 MokManager 菜单。
+  一次确认后永久生效。
+- **不要试图直接写 `MokList`**：efivarfs 创建变量时属性固定带 runtime 位，shim 会把
+  带 RT 的 MokList 删掉，内核侧返回 `EINVAL`。这是实测结论，不是猜测。
+- 2011 CA 已于 2026-06-27 停止签新 shim；长期要换 2023 CA 签的 shim 16.x。
+  当前 `vendor/efi` 是 Ubuntu 15.8，属于老一代。
+
+## 7. 发布流程
+
+1. 改版本号：`src/boot.c` 的 `Lyra 1.1`、`src/installer.c` 的 menuentry、`variants/*.mk`。
+2. `VARIANT=... tools/build.sh` 三个分支全编。
+3. 拷到 `dist/lyra-<ver>-{latest,stable,minimal}.iso`，重算 `dist/SHA256SUMS`，
+   `sha256sum -c` 必须全过。
+4. 提交用一句话说清"改了什么、为什么"，不要 `update`。
+5. 推 GitHub：`main`；token 只放命令行环境变量，不写进 `.git/config`。
+6. Release：tag `v<ver>`，正文用 `RELEASE-NOTES-<ver>.md`，资产是三个 ISO + SHA256SUMS。
+
+## 8. GitHub 的现实
+
+- WorkBuddy 的 GitHub **连接器只能操作已有仓库**（admin/push 有），
+  `POST /user/repos` 会 403。建仓要么用户在网页建，要么给 classic PAT（`repo`）。
+- 网络到 `github.com:443` 不稳，push 可能抽风；用
+  `git -c http.version=HTTP/1.1 push` 重试几次，别改代码。
+- 不要读用户的其他仓库，不要 clone、不要调 contents 接口。
+
+## 9. 禁区清单
+
+- ❌ 提交 `keys/lyra.key`、`vendor/`、`dist/`、`mobile/`、`build/`
+- ❌ 把聊天原文、token、内网地址写进仓库
+- ❌ 全局 sed 式配色替换（白底事故的根源）
+- ❌ 在没截图/没跑通的情况下宣布"完成"
+- ❌ 替用户决定版本号、仓库可见性、许可证
