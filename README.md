@@ -703,6 +703,9 @@ Lyra 自己的代码量很小，站着的地方全是别人的肩膀：
 - **X.Org 与 xterm**：X 服务器、libX11、xeyes。窗口管理器和文件管理器是我们自己
   画的，但把像素送到屏幕上的还是它们。
 - **Arch Linux**：`latest` / `stable` 的内核与模块是 Arch 官方二进制，一行没改。
+- **Microsoft**：UEFI CA 给 Ubuntu 的 shim 签了名——第一跳的信任是微软的证书在担保。
+  没有它，Secure Boot 开着的机器连 shim 都不会执行，后面的内核再签也没用。
+  顺带谢谢 UEFI 规范和 EDK2/OVMF，我们的 UEFI 测试全靠它。
 - **Ubuntu / Canonical**：微软签名的 shim 和 Canonical 签名的 GRUB。没有这两环，
   Secure Boot 开着的机器根本不会看我们一眼。
 - **mbedTLS**：`https` 客户端背后的 TLS。
