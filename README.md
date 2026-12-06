@@ -20,6 +20,15 @@
 三个分支共用同一份 `src/`，差异全部收在 `variants/*.mk` 的几行变量里：
 用哪个内核、带不带模块和 X11 层、编完整字库还是精简字库。
 
+## 下载
+
+三个分支的 ISO 和 `SHA256SUMS` 在 [Releases](https://github.com/xiaowu152/lyra/releases/latest)。
+下完先验一遍：
+
+```sh
+sha256sum -c SHA256SUMS
+```
+
 ## 现在的优先级：体验
 
 从 2026-11-15 起，Lyra 不再追体积纪录。`record` 分支留在归档里，主线只做一件事：
@@ -681,6 +690,25 @@ MOK 首次启动的菜单在 `shots/1.1/05-mok.png`。
 - 没有合成器：窗口不能半透明，也没有阴影
 - `Ctrl+Alt+F1` / `Ctrl+Alt+F2` 在 X 与 framebuffer 桌面之间切 VT，这是
   Xorg 自带的行为，不是我们配的
+
+## 致谢
+
+Lyra 自己的代码量很小，站着的地方全是别人的肩膀：
+
+- **Linux**：内核、驱动、网络栈、文件系统。没有 Linus 和几千个内核维护者，
+  这个项目连"启动"这一步都过不去。
+- **BusyBox**：`sh`、`ls`、`mount`、`cpio`、`gzip` 这些每天要用的东西，
+  以及安装器里那条 `tar | cpio | gzip` 的组件打包流水线。
+- **GNU GRUB**：BIOS 与 UEFI 两条引导路径，还有 `search --file` 找根的办法。
+- **X.Org 与 xterm**：X 服务器、libX11、xeyes。窗口管理器和文件管理器是我们自己
+  画的，但把像素送到屏幕上的还是它们。
+- **Arch Linux**：`latest` / `stable` 的内核与模块是 Arch 官方二进制，一行没改。
+- **Ubuntu / Canonical**：微软签名的 shim 和 Canonical 签名的 GRUB。没有这两环，
+  Secure Boot 开着的机器根本不会看我们一眼。
+- **mbedTLS**：`https` 客户端背后的 TLS。
+- 以及所有把这些东西维护到今天的人。
+
+脸是我们的，骨头是他们的。
 
 ## 许可
 
