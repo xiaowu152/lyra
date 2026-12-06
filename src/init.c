@@ -3,6 +3,7 @@
 #include "fb.h"
 #include "font.h"
 #include "icons.h"
+#include "appgrid.h"
 #include "boot.h"
 #include "mouse.h"
 #include "xorgconf.h"
@@ -352,6 +353,18 @@ static void draw_dots(int x, int y) {
     fill_round(x + 36, y, 11, 11, 6, rgb(96, 190, 108));
 }
 
+/* the dock is 420 wide, six 40px icons; only the first one does anything
+   on the framebuffer desktop - the rest are the same set the wm shows */
+static int splash_dock_hit(int x, int y) {
+    int dw = 420, dx = (g_fb.w - dw) / 2, dy = g_fb.h - 108;
+    if (y < dy + 11 || y > dy + 51) return -1;
+    for (int i = 0; i < 6; i++) {
+        int ix = dx + 22 + i * 64;
+        if (x >= ix && x < ix + 40) return i;
+    }
+    return -1;
+}
+
 static void draw_splash(void) {
     fb_clear(C_BG);
     vgrad(0, 0, g_fb.w, g_fb.h, C_BG, C_BG2);
@@ -405,19 +418,27 @@ static void draw_splash(void) {
     }
 
     /* dock */
-    int dw = 356, dh = 62, dx = (g_fb.w - dw) / 2, dy = g_fb.h - 108;
+    int dw = 420, dh = 62, dx = (g_fb.w - dw) / 2, dy = g_fb.h - 108;
     fill_round(dx, dy, dw, dh, 20, rgb(17, 22, 37));
     stroke_round(dx, dy, dw, dh, 20, rgb(38, 47, 70), 255);
-    u32 cols[5] = { rgb(58, 120, 220), rgb(58, 180, 140), rgb(140, 110, 220),
-                    rgb(220, 150, 70), rgb(90, 100, 125) };
-    static const int dock_glyph[5] = { ICON_GLOBE, ICON_TERM, ICON_FOLDER,
+    u32 cols[6] = { rgb(74, 85, 104), rgb(58, 120, 220), rgb(58, 180, 140),
+                    rgb(140, 110, 220), rgb(220, 150, 70), rgb(90, 100, 125) };
+    static const int dock_glyph[6] = { -1, ICON_GLOBE, ICON_TERM, ICON_FOLDER,
                                        ICON_WIFI, ICON_GEAR };
-    for (int i = 0; i < 5; i++) {
+    for (int i = 0; i < 6; i++) {
         int ix = dx + 22 + i * 64;
         fill_round_alpha(ix + 1, dy + 13, 40, 40, 12, rgb(0, 0, 0), 90);
         fill_round(ix, dy + 11, 40, 40, 12, cols[i]);
         fill_round_alpha(ix, dy + 11, 40, 40, 12, rgb(255, 255, 255), 16);
-        icon_draw_center(dock_glyph[i], 28, ix + 20, dy + 31, rgb(255, 255, 255), 255);
+        if (dock_glyph[i] < 0) {
+            for (int a = 0; a < 2; a++)
+                for (int b = 0; b < 2; b++)
+                    fill_round(ix + 9 + a * 15, dy + 20 + b * 15, 12, 12, 3,
+                               rgb(255, 255, 255));
+        } else {
+            icon_draw_center(dock_glyph[i], 28, ix + 20, dy + 31,
+                             rgb(255, 255, 255), 255);
+        }
     }
 
     const char *hint = "I 安装 · P 组件 · X 图形会话 · 其他键进入终端";
@@ -735,7 +756,17 @@ int main(void) {
         }
         int pr = poll(pfd, nfd, 60);
 
-        if (pr > 0 && mi >= 0 && (pfd[mi].revents & POLLIN)) mouse_read(mouse);
+        if (pr > 0 && mi >= 0 && (pfd[mi].revents & POLLIN)) {
+            mouse_read(mouse);
+            if (splash) {
+                int mx, my;
+                if (mouse_take_click(&mx, &my) && splash_dock_hit(mx, my) == 0) {
+                    appgrid_run_fb(kbd, mouse);
+                    draw_splash();
+                    fb_flush();
+                }
+            }
+        }
 
         int any = 0;
         if (pr > 0 && ki >= 0 && (pfd[ki].revents & POLLIN)) {
@@ -755,6 +786,12 @@ int main(void) {
                 }
                 if (key == KEY_P) {
                     store_run(kbd);
+                    draw_splash();
+                    fb_flush();
+                    continue;
+                }
+                if (key == KEY_A) {
+                    appgrid_run_fb(kbd, mouse);
                     draw_splash();
                     fb_flush();
                     continue;

@@ -1,9 +1,9 @@
 # Lyra
 
-> **1.1** · 2026-12-06
+> **1.2** · 2026-12-06
 >
 > UEFI 能装到硬盘了——GPT、64 MB ESP、和光盘同一条签名链；桌面上多了文件管理器；
-> 安装器会把证书排进固件，Secure Boot 机器重启只需确认一次。
+> 安装器会把证书排进固件；桌面上多了程序屋——装完的程序不用再敲终端。
 > X11、自己写的窗口管理器、会动的 dock、密码登录、DHCP、AHCI / NVMe / USB 驱动
 > 都和 1.0 一样。没有 udev、没有无线、没有合成器，具体边界见
 > [已知限制](#已知限制)。
@@ -13,8 +13,8 @@
 
 | 分支 | 内核 | ISO | 定位 |
 |---|---|---|---|
-| `latest` | Linux **7.3.6**-arch1-1 · Arch 预编译 | 53 MB | 上游最新 + X11 桌面 |
-| `stable` | Linux **6.18.65**-1-lts · Arch 预编译 | 52 MB | LTS 长期支持 + X11 桌面 |
+| `latest` | Linux **7.3.6**-arch1-1 · Arch 预编译 | 54 MB | 上游最新 + X11 桌面 |
+| `stable` | Linux **6.18.65**-1-lts · Arch 预编译 | 53 MB | LTS 长期支持 + X11 桌面 |
 | `minimal` | Linux **6.18.63** · 自建 tinyconfig，SMP | **19 MB** | 没有 X，纯自绘桌面 |
 
 三个分支共用同一份 `src/`，差异全部收在 `variants/*.mk` 的几行变量里：
@@ -36,12 +36,12 @@ sha256sum -c SHA256SUMS
 该装的东西就装，该花的内存就花。
 
 `minimal` 因此从"最小可运行"变成"自带桌面的系统本体"：启动页、终端、安装器、
-HTTPS 客户端，加上下面这套组件机制。17.4 MB 的 ISO 里系统本体只占 7 MB，
+HTTPS 客户端，加上下面这套组件机制。19 MB 的 ISO 里系统本体只占 8 MB，
 剩下 1.7 MB 是可选组件的仓库。
 
 ## 开机这几秒
 
-按下电源之后，先看到的是一个安静的菜单：mark、`Lyra 1.0`、一个条目，
+按下电源之后，先看到的是一个安静的菜单：mark、`Lyra 1.2`、一个条目，
 两秒后自己进系统。再往后屏幕上不该出现任何一行字：
 
 | 阶段 | 时间 | 屏幕上 |
@@ -61,7 +61,7 @@ HTTPS 客户端，加上下面这套组件机制。17.4 MB 的 ISO 里系统本�
 宽仍然像一页纸，而不是马赛克。动画 30 fps，最后 40% 才开始淡出——先变小，
 再消失，不是直接透明掉。
 
-GRUB 也换上了同一套视觉：深色渐变、居中的 mark、一行 `Lyra 1.0 (latest)`，
+GRUB 也换上了同一套视觉：深色渐变、居中的 mark、一行 `Lyra 1.2 (latest)`，
 和开机 logo 是同一个图形。主题在 `boot/grub/themes/lyra`，由
 `tools/gen-grub-theme.py` 生成位图，字体在构建时用 `grub-mkfont` 现切，
 所以每个分支显示的内核版本都是自己的。装到硬盘时安装器会把目录一起复制过去，
@@ -84,7 +84,7 @@ QEMU 每 `screendump` 一帧都会让 vCPU 停一下，可客户机的时钟不�
 
 ## 鼠标
 
-没有 X，也没有合成器：指针是 13×21 的位图，直接写进 scanout。它从不进入背缓冲，
+`minimal` 没有 X，也没有合成器：指针是 13×21 的位图，直接写进 scanout。它从不进入背缓冲，
 所以移动指针的代价是两次小矩形拷贝——一次把旧位置擦回背景，一次画新位置——而不
 是重绘整页。
 
@@ -130,7 +130,20 @@ make wm        # build/minimal/lyra-wm
 它必须链 `libX11`，因此也就链上了 glibc。这是有意的取舍：**只有需要说 X 协议的
 那个进程付 libc 的账**，`init`、终端、安装器仍然是静态、无依赖的。
 
-## 文件管理器
+## 程序屋（launchpad）
+
+`A` 键，或者 dock 最左边那格四个小方块，打开程序屋。它列的不是"仓库里有什么"，
+是**这台机器上能打开的东西**：`/usr/share/app/*.entry`，一行名字、一行路径、
+一行 `type=gui|tui|cli`。
+
+- `gui`：有自己窗口的程序（文件管理器、xterm），直接 fork/exec
+- `tui`：在终端里画界面的程序（nano、sqlite3），forkpty 跑在 Lyra 自己的终端里
+- `cli`：打开只等一行输入的解释器（lua、tcc），不进程序屋，终端里敲
+
+判断标准是"有没有自己的界面"，不是"是不是字符画的"。装完 nano，程序屋里就有它；
+点一下就能写东西，不用先开终端。
+
+## 文件管理器（仅 latest / stable）
 
 `lyra-fm` 和窗口管理器一样是 X 客户端，也一样把 `g_fb.buf` 指到 `XImage` 上，
 用同一套 `fb.c` / `font.c` / `icons.c` 画。X 只负责把这块内存送到屏幕上，所以
@@ -318,10 +331,10 @@ udev、不需要 overlay、也不占额外的分区。袖珍安装同样写这�
 | 进程 | `UNIX98_PTYS` + `FUTEX` + `EPOLL` + `SIGNALFD` + `TIMERFD` + `EVENTFD` |
 | 时间 | `RTC_CLASS` + `RTC_DRV_CMOS` |
 
-关掉的：ACPI、SMP、模块、cgroups、命名空间、审计、SELinux、声音、USB、swap、
+关掉的：模块、cgroups、命名空间、审计、SELinux、声音、swap、
 btrfs/xfs、绝大多数网卡驱动和文件系统。XZ 压缩，`CC_OPTIMIZE_FOR_SIZE`。
 
-结果：**2.3 MB**，比发行版内核小 7 倍，`-j32` 两分半编完。安装器要读写硬盘，
+结果：**3.0 MB**，比发行版内核小 6 倍，`-j32` 两分半编完。安装器要读写硬盘，
 所以这一版比原先多了块设备栈（SCSI/ATA/ext2/iso9660），代价约 0.4 MB。
 
 ## 体积构成
@@ -336,13 +349,13 @@ btrfs/xfs、绝大多数网卡驱动和文件系统。XZ 压缩，`CC_OPTIMIZE_F
 | 组件仓库（5 个包 + 索引） | 1.7 MB | 1.7 MB | 1.7 MB |
 | 安装器要写的 GRUB 组件 | 177 KB | 177 KB | 177 KB |
 | GRUB 主题（位图 + 三号字体） | 0.4 MB | 0.4 MB | 0.4 MB |
-| UEFI 链（ESP：shim + GRUB + MokManager + 证书） | 7.9 MB | 7.9 MB | 7.9 MB |
-| **ISO** | **53 MB** | **52 MB** | **19 MB** |
+| UEFI 链（ESP：shim + GRUB + MokManager + 证书） | 4.5 MB | 4.5 MB | 4.5 MB |
+| **ISO** | **54 MB** | **53 MB** | **19 MB** |
 
 X11 层让 latest 从 24 MB 长到 43 MB，这是"能跑别的软件"的价钱：一个 X 服务器、
 一个终端、一套 glibc。模块再加 4.7 MB——NVMe、USB 存储和三种真实网卡，换的是
-"装到真机上有磁盘"。`minimal` 不带 X，19 MB——其中 8 MB 是 UEFI 那条链，系统
-本体仍然只有 7 MB；1.1 每个分支多了 2–4 MB，是 initramfs 里那份给安装器写 ESP
+"装到真机上有磁盘"。`minimal` 不带 X，19 MB——其中 4.5 MB 是 UEFI 那条链，系统
+本体仍然只有 8 MB；1.1 每个分支多了 1.4–1.6 MB，是 initramfs 里那份给安装器写 ESP
 用的签名链。
 
 1.0 的 init 从 4.4 MB 涨到 5.0 MB：终端里多了一套 16×17 的中文字库（4441 字，
@@ -460,14 +473,14 @@ QEMU 里试：
 
 ```bash
 # UEFI，Secure Boot 关（最快）
-qemu-system-x86_64 -cdrom lyra-1.0-latest.iso -m 512 \
+qemu-system-x86_64 -cdrom lyra-1.2-latest.iso -m 512 \
   -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
   -drive if=pflash,format=raw,file=/tmp/OVMF_VARS.fd \
   -device VGA,edid=on,xres=1024,yres=768
 
 # Secure Boot 开：OVMF 的 ms 变量里预置了微软密钥
 cp /usr/share/OVMF/OVMF_VARS_4M.ms.fd /tmp/vars.fd
-qemu-system-x86_64 -cdrom lyra-1.0-latest.iso -m 512 -machine q35,smm=on \
+qemu-system-x86_64 -cdrom lyra-1.2-latest.iso -m 512 -machine q35,smm=on \
   -global driver=cfi.pflash01,property=secure,value=on \
   -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.secboot.fd \
   -drive if=pflash,format=raw,file=/tmp/vars.fd \
@@ -564,7 +577,7 @@ lyra:/# ip -4 addr show eth0
 
 ```
 lyra:/# cat /etc/welcome.txt
-欢迎使用 Lyra 1.0。
+欢迎使用 Lyra 1.2。
 
 这个终端现在能显示中文：GB2312 一级字库，16×17 点阵，一个汉字占两格。
 ```
@@ -639,6 +652,9 @@ framebuffer 桌面（`minimal` 登录后就是它，`latest`/`stable` 按 `F1` �
 `grub-theme.png`。
 
 MOK 首次启动的菜单在 `shots/1.1/05-mok.png`。
+
+1.2 的截图在 `shots/1.2/`：程序屋 `01-launchpad.png`、空状态 `02-launchpad-empty.png`、
+nano 在 Lyra 终端里 `03-nano.png`、F5 关动画 `04-anim-off.png`、X 桌面 `05-desktop.png`。
 
 ## 一个踩过的坑
 

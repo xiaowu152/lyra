@@ -8,11 +8,17 @@ Lyra 自己的代码（`src/`、`tools/`）是 MIT，见 `LICENSE`。
 
 | 组件 | 版本 | 许可证 | 源码 |
 |---|---|---|---|
-| Linux（latest） | 7.3.4-arch1-1 | GPL-2.0 | <https://archlinux.org/packages/core/x86_64/linux/> |
-| Linux（stable） | 6.18.63-2-lts | GPL-2.0 | <https://archlinux.org/packages/core/x86_64/linux-lts/> |
+| Linux（latest） | 7.3.6-arch1-1 | GPL-2.0 | <https://archlinux.org/packages/core/x86_64/linux/> |
+| Linux（stable） | 6.18.65-1-lts | GPL-2.0 | <https://archlinux.org/packages/core/x86_64/linux-lts/> |
 | Linux（minimal） | 6.18.63 | GPL-2.0 | <https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.63.tar.xz> |
 | BusyBox | 1.36.1 | GPL-2.0 | <https://busybox.net/downloads/busybox-1.36.1.tar.bz2> |
-| GRUB | 2.12 | GPL-3.0-or-later | <https://ftp.gnu.org/gnu/grub/grub-2.12.tar.xz> |
+| GRUB（BIOS 与 UEFI） | 2.12 | GPL-3.0-or-later | <https://ftp.gnu.org/gnu/grub/grub-2.12.tar.xz> |
+| shim（微软签名） | 15.8 | BSD-2-Clause | <https://github.com/rhboot/shim> |
+| MokManager（mmx64.efi） | 15.8 | BSD-2-Clause | 同上 |
+| X.Org Server | 21.1 | MIT / X11 | <https://www.x.org/releases/> |
+| libX11 | 1.8.7 | MIT / X11 | <https://gitlab.freedesktop.org/xorg/lib/libx11> |
+| xterm | 390 | MIT / X11 | <https://invisible-island.net/xterm/> |
+| glibc（仅 X11 层） | 2.39 | LGPL-2.1-or-later | <https://www.gnu.org/software/libc/> |
 | mbedTLS | 3.x（系统库） | Apache-2.0 | <https://github.com/Mbed-TLS/mbedtls> |
 
 `latest` 与 `stable` 的内核是 Arch 官方二进制包，没有修改，`uname -a` 里就是

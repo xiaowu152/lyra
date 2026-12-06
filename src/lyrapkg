@@ -124,6 +124,21 @@ cmd_install() {
     say "解包"
     tar tzf "$t" > "$DB/installed/$name.files" 2>/dev/null || { rm -f "$t"; err "压缩包损坏"; }
     tar xzf "$t" -C / || { rm -f "$t"; err "解包失败"; }
+    # the launcher reads these; a package without an entry is a command,
+    # not a program, and the grid will not show it
+    case "$name" in
+        nano)     exe=/bin/nano;    typ=tui ;;
+        sqlite)   exe=/bin/sqlite3; typ=tui ;;
+        lua)      exe=/bin/lua;     typ=cli ;;
+        tcc)      exe=/bin/tcc;     typ=cli ;;
+        dropbear) exe=/bin/dropbear; typ=cli ;;
+        *)        exe=;             typ=cli ;;
+    esac
+    if [ -n "$exe" ]; then
+        mkdir -p /usr/share/app
+        printf '%s\n%s\ntype=%s\n' "$name" "$exe" "$typ" > "/usr/share/app/$name.entry"
+        echo "./usr/share/app/$name.entry" >> "$DB/installed/$name.files"
+    fi
     date > "$DB/installed/$name"
     rm -f "$t"
     say "已安装 $name"

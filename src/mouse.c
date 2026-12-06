@@ -15,6 +15,7 @@
    first and misses every "QEMU USB Tablet" and every touchpad that calls
    itself something else.  Ask for capabilities instead. */
 static int g_abs;
+static int g_click;
 static int g_xmin, g_xmax = 1, g_ymin, g_ymax = 1;
 
 static int bit(const unsigned long *bits, int n) {
@@ -89,10 +90,19 @@ void mouse_read(int fd) {
                 fb_cursor_warp(x, y);
                 have = 0;
             }
-        } else if (ev.type == EV_SYN && (dx || dy)) {
-            fb_cursor_move(dx, dy);
-            dx = dy = 0;
+        } else if (ev.type == EV_KEY && ev.code == BTN_LEFT && ev.value == 1) {
+            g_click = 1;
+        } else if (ev.type == EV_SYN) {
+            if (dx || dy) { fb_cursor_move(dx, dy); dx = dy = 0; }
         }
     }
     if (dx || dy) fb_cursor_move(dx, dy);
+}
+
+int mouse_take_click(int *x, int *y) {
+    if (!g_click) return 0;
+    g_click = 0;
+    *x = fb_cursor_x();
+    *y = fb_cursor_y();
+    return 1;
 }

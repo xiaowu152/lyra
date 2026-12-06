@@ -64,12 +64,16 @@ EOS
 WITH_X11=$(V WITH_X11)
 if [ "$WITH_X11" = 1 ] && [ -d vendor/x11 ]; then
     cp -a vendor/x11/. rootfs/
-    mkdir -p rootfs/etc/X11 rootfs/tmp rootfs/run
-    make -s VARIANT="$VARIANT" wm fm
+    mkdir -p rootfs/etc/X11 rootfs/etc/lyra rootfs/tmp rootfs/run
+    make -s VARIANT="$VARIANT" wm fm term
     cp "build/$VARIANT/lyra-wm" rootfs/usr/bin/lyra-wm
     cp "build/$VARIANT/lyra-fm" rootfs/usr/bin/lyra-fm
+    cp "build/$VARIANT/lyra-term" rootfs/usr/bin/lyra-term
+    mkdir -p rootfs/usr/share/app
+    printf '文件管理器\n/usr/bin/lyra-fm\ntype=gui\n' > rootfs/usr/share/app/lyra-fm.entry
+    printf '终端\n/usr/bin/xterm\ntype=gui\n' > rootfs/usr/share/app/xterm.entry
     chmod +x rootfs/usr/bin/xterm rootfs/usr/bin/xkbcomp rootfs/usr/bin/xeyes \
-             rootfs/usr/bin/lyra-wm rootfs/usr/bin/lyra-fm rootfs/usr/lib/xorg/Xorg
+             rootfs/usr/bin/lyra-wm rootfs/usr/bin/lyra-fm rootfs/usr/bin/lyra-term rootfs/usr/lib/xorg/Xorg
     echo "x11    : $(du -sh vendor/x11 | cut -f1) ($(find vendor/x11 -type f | wc -l) files)"
 fi
 
@@ -115,8 +119,8 @@ wget() {
 EOS
 fi
 
-cat > rootfs/etc/welcome.txt <<'EOS'
-欢迎使用 Lyra 1.0。
+cat > rootfs/etc/welcome.txt <<EOS
+欢迎使用 Lyra $VERSION。
 
 这个终端现在能显示中文：GB2312 一级字库，16×17 点阵，一个汉字占两格。
 文件名、日志、README 里的中文都能正常显示，不需要额外的字体包。
@@ -126,7 +130,7 @@ cat > rootfs/etc/welcome.txt <<'EOS'
 EOS
 
 cat > rootfs/etc/issue <<EOF
-Lyra 1.0 ($BRANCH)  ·  $FLAVOR  ·  输入 uname -a 看看内核
+Lyra $VERSION ($BRANCH)  ·  $FLAVOR  ·  输入 uname -a 看看内核
 EOF
 
 printf 'nameserver 10.0.2.3\n' > rootfs/etc/resolv.conf

@@ -2,7 +2,7 @@
 # this system uses.  No module support, no ACPI, no SMP, lean font atlas.
 VARIANT_BRANCH  := minimal
 VARIANT_LABEL   := 最小
-VARIANT_TITLE   := Lyra 1.1 (minimal)
+VARIANT_TITLE   := Lyra $(VERSION) (minimal)
 KERNEL_IMAGE    := vendor/minimal/bzImage
 KERNEL_MODULE   :=
 DISK_MODULE     :=

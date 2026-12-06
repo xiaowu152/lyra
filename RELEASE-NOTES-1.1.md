@@ -76,7 +76,7 @@ XImage，路径栏、列表、预览全部由 `fb.c` / `font.c` / `icons.c` 画�
 
 ## 其它
 
-- 三个分支都重新构建：latest 53 MB、stable 52 MB、minimal 19 MB。每个大了 2–4 MB，
+- 三个分支都重新构建：latest 53 MB、stable 52 MB、minimal 19 MB。每个大了 1.4–1.6 MB，
   主要是 initramfs 里多了一份签名链（4.4 MB，压缩后约 2 MB），供安装器写 ESP
 - 版本号 1.1，登录页左下角能看到
 - 安装确认页会写明这次是 GPT 还是 MBR、UEFI 还是 BIOS

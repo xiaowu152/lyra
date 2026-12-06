@@ -1,20 +1,22 @@
 # Lyra - three branches, one tree.
 #
-#   make VARIANT=latest  iso     newest upstream kernel   (default)
+#   make VARIANT=latest  iso     newest upstream kernel
 #   make VARIANT=stable  iso     LTS kernel
 #   make VARIANT=minimal iso     self-built tiny kernel + lean fonts
 #
 # A variant only changes a handful of variables (see variants/*.mk): which
 # prebuilt kernel goes into the ISO, whether the e1000 driver is a module or
-# built in, and whether the full font atlas or the lean one is compiled in.
+# built in, whether the full font atlas or the lean one is compiled in, and
+# whether the X11 layer (WITH_X11) is carried at all.
 # Everything else - init, terminal, framebuffer code - is shared, so the
 # three branches cannot drift apart.
+VERSION := $(shell cat VERSION)
 VARIANT ?= minimal
 include variants/$(VARIANT).mk
 
 CC      := gcc
 CFLAGS  := -O2 -static -Wall -Wextra -Wno-unused-parameter -Isrc
-CFLAGS  += -DVARIANT_BRANCH='"$(VARIANT_BRANCH)"'
+CFLAGS  += -DVARIANT_BRANCH='"$(VARIANT_BRANCH)"' -DLYRA_VERSION='"$(VERSION)"'
 
 ifeq ($(FONT_PROFILE),lean)
 CFLAGS  += -DFONT_LEAN=1
@@ -27,10 +29,10 @@ FONT_SRC := src/font_data.c
 endif
 
 SRC     := src/init.c src/boot.c src/installer.c src/store.c src/term.c src/keymap.c \
-           src/fb.c src/mouse.c src/icons.c src/font.c src/sha256.c src/xorgconf.c \
-           $(FONT_SRC) src/font_cjk.c src/icons_data.c
+           src/appgrid.c src/appgrid_fb.c src/fb.c src/mouse.c src/icons.c src/font.c src/sha256.c \
+           src/xorgconf.c $(FONT_SRC) src/font_cjk.c src/icons_data.c
 HDR     := src/types.h src/fb.h src/font.h src/term.h src/icons.h src/boot.h src/keymap.h \
-           src/mouse.h src/sha256.h src/xorgconf.h src/font_cjk.h
+           src/mouse.h src/sha256.h src/xorgconf.h src/font_cjk.h src/appgrid.h
 
 # Each branch gets its own build directory, so switching VARIANT can never
 # reuse a binary compiled with the other font atlas.
@@ -53,7 +55,7 @@ $(BUILD)/https: src/https.c
 # hand-drawn side of the system stays static and libc-free on purpose; only
 # the process that has to talk to X pays for a libc.
 WM_SRC := wm/lyra-wm.c src/fb.c src/font.c src/icons.c src/icons_data.c src/font_data.c \
-          src/font_cjk.c
+          src/font_cjk.c src/appgrid.c
 
 $(BUILD)/lyra-wm: $(WM_SRC) $(HDR)
 	@mkdir -p $(BUILD)
@@ -70,7 +72,17 @@ $(BUILD)/lyra-fm: $(FM_SRC) $(HDR)
 
 wm: $(BUILD)/lyra-wm
 
+TERM_SRC := wm/lyra-term.c src/term.c src/fb.c src/font.c src/icons.c src/icons_data.c \
+            src/font_data.c src/font_cjk.c src/keymap.c
+
+$(BUILD)/lyra-term: $(TERM_SRC) $(HDR)
+	@mkdir -p $(BUILD)
+	$(CC) -O2 -Wall -Wextra -Wno-unused-parameter -Isrc -o $@ $(TERM_SRC) -lX11 -lXext -lm -lutil
+	strip $@
+
 fm: $(BUILD)/lyra-fm
+
+term: $(BUILD)/lyra-term
 
 iso: $(BUILD)/init $(BUILD)/https
 	@VARIANT=$(VARIANT) bash tools/build.sh

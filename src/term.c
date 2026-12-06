@@ -14,9 +14,49 @@
 #include <sys/ioctl.h>
 #include <linux/input-event-codes.h>
 
-static void scroll_up(Term *t) {
-    memmove(t->ch[0], t->ch[1], (size_t)(t->rows - 1) * TERM_MAX_COLS * sizeof(u32));
-    for (int x = 0; x < TERM_MAX_COLS; x++) t->ch[t->rows - 1][x] = ' ';
+/* ------------------------------------------------------------------ */
+/* cells                                                               */
+/* ------------------------------------------------------------------ */
+
+static void cell_clear(Term *t, int x, int y) {
+    t->ch[y][x] = ' ';
+    t->attr[y][x] = 0;
+}
+
+static void row_clear(Term *t, int y, int from, int to) {
+    for (int x = from; x <= to && x < t->cols; x++) cell_clear(t, x, y);
+}
+
+static void screen_clear(Term *t) {
+    for (int y = 0; y < t->rows; y++)
+        for (int x = 0; x < t->cols; x++) cell_clear(t, x, y);
+}
+
+static void scroll_up_region(Term *t, int n) {
+    if (n < 1) n = 1;
+    if (n > t->bot - t->top + 1) n = t->bot - t->top + 1;
+    for (int y = t->top; y <= t->bot - n; y++) {
+        memmove(t->ch[y], t->ch[y + n], TERM_MAX_COLS * sizeof(u32));
+        memmove(t->attr[y], t->attr[y + n], TERM_MAX_COLS);
+    }
+    for (int y = t->bot - n + 1; y <= t->bot; y++)
+        row_clear(t, y, 0, t->cols - 1);
+}
+
+static void scroll_down_region(Term *t, int n) {
+    if (n < 1) n = 1;
+    if (n > t->bot - t->top + 1) n = t->bot - t->top + 1;
+    for (int y = t->bot; y >= t->top + n; y--) {
+        memmove(t->ch[y], t->ch[y - n], TERM_MAX_COLS * sizeof(u32));
+        memmove(t->attr[y], t->attr[y - n], TERM_MAX_COLS);
+    }
+    for (int y = t->top; y < t->top + n; y++)
+        row_clear(t, y, 0, t->cols - 1);
+}
+
+static void linefeed(Term *t) {
+    if (t->cy == t->bot) scroll_up_region(t, 1);
+    else if (t->cy + 1 < t->rows) t->cy++;
 }
 
 /* Which code points take two cells.  A compact version of wcwidth: the
@@ -35,42 +75,56 @@ static int cp_width(u32 c) {
 }
 
 static void put_ch(Term *t, u32 c) {
-    if (c == '\n') {
-        t->cx = 0;
-        if (++t->cy >= t->rows) { scroll_up(t); t->cy = t->rows - 1; }
-        return;
-    }
-    if (c == '\r') { t->cx = 0; return; }
+    if (c == '\n') { t->cx = 0; t->wrap_pending = 0; linefeed(t); return; }
+    if (c == '\r') { t->cx = 0; t->wrap_pending = 0; return; }
     if (c == '\b') {
+        t->wrap_pending = 0;
         if (t->cx > 0) {
             t->cx--;
-            /* a wide glyph owns the cell that follows it */
             if (t->ch[t->cy][t->cx] == TERM_CONT && t->cx > 0) t->cx--;
         }
         return;
     }
     if (c == '\t') {
         int nx = (t->cx / 8 + 1) * 8;
-        while (t->cx < nx && t->cx < t->cols) { t->ch[t->cy][t->cx] = ' '; t->cx++; }
+        while (t->cx < nx && t->cx < t->cols) {
+            t->ch[t->cy][t->cx] = ' ';
+            t->attr[t->cy][t->cx] = (unsigned char)t->cur_attr;
+            t->cx++;
+        }
+        if (t->cx >= t->cols) { t->cx = t->cols - 1; t->wrap_pending = 1; }
         return;
     }
     if (c < 32 || c == 127) return;
 
+    /* the last column is a soft wrap: write it, move on the next glyph */
+    if (t->wrap_pending) {
+        t->cx = 0;
+        linefeed(t);
+        t->wrap_pending = 0;
+    }
+
     int w = cp_width(c);
     if (t->cx + w > t->cols) {
-        /* a hanzi that does not fit in the last column moves to the next
-           line whole, the way every terminal does it */
         t->cx = 0;
-        if (++t->cy >= t->rows) { scroll_up(t); t->cy = t->rows - 1; }
+        linefeed(t);
     }
     t->ch[t->cy][t->cx] = c;
-    if (w == 2) t->ch[t->cy][t->cx + 1] = TERM_CONT;
+    t->attr[t->cy][t->cx] = (unsigned char)t->cur_attr;
+    if (w == 2) {
+        t->ch[t->cy][t->cx + 1] = TERM_CONT;
+        t->attr[t->cy][t->cx + 1] = (unsigned char)t->cur_attr;
+    }
     t->cx += w;
     if (t->cx >= t->cols) {
-        t->cx = 0;
-        if (++t->cy >= t->rows) { scroll_up(t); t->cy = t->rows - 1; }
+        t->cx = t->cols - 1;
+        t->wrap_pending = 1;
     }
 }
+
+/* ------------------------------------------------------------------ */
+/* lifecycle                                                           */
+/* ------------------------------------------------------------------ */
 
 void term_init(Term *t, int cols, int rows) {
     memset(t, 0, sizeof *t);
@@ -80,39 +134,287 @@ void term_init(Term *t, int cols, int rows) {
     t->rows = rows;
     t->master = -1;
     t->dirty = 1;
-    for (int r = 0; r < rows; r++)
-        for (int x = 0; x < TERM_MAX_COLS; x++) t->ch[r][x] = ' ';
+    t->cursor_on = 1;
+    t->top = 0;
+    t->bot = rows - 1;
+    t->bg = rgb(12, 15, 26);
+    screen_clear(t);
 }
 
-int term_start_shell(Term *t) {
+static int spawn_pty(Term *t, char *const argv[], const char *ps1) {
     struct winsize ws;
     memset(&ws, 0, sizeof ws);
-    ws.ws_col = t->cols;
-    ws.ws_row = t->rows;
+    ws.ws_col = (unsigned short)t->cols;
+    ws.ws_row = (unsigned short)t->rows;
     int master = -1;
     pid_t pid = forkpty(&master, NULL, NULL, &ws);
-    if (pid < 0) {
-        int k = open("/dev/kmsg", 1);
-        if (k >= 0) { char b[64]; int n = snprintf(b, sizeof b, "lyra: forkpty failed %d\n", errno); (void)!write(k, b, n); close(k); }
-        return -1;
-    }
+    if (pid < 0) return -1;
     if (pid == 0) {
-        setenv("TERM", "linux", 1);
-        setenv("PS1", "lyra:\\w# ", 1);
+        setenv("TERM", "xterm", 1);
+        char ls[16], cs[16];
+        snprintf(ls, sizeof ls, "%d", t->rows);
+        snprintf(cs, sizeof cs, "%d", t->cols);
+        setenv("LINES", ls, 1);
+        setenv("COLUMNS", cs, 1);
+        if (ps1) setenv("PS1", ps1, 1);
         setenv("PATH", "/bin:/sbin:/usr/bin:/usr/sbin", 1);
         setenv("HOME", "/root", 1);
+        if (argv) execv(argv[0], argv);
         execl("/bin/busybox", "busybox", "sh", "-l", "-i", NULL);
-        int k = open("/dev/kmsg", 1);
-        if (k >= 0) { char b[64]; int n = snprintf(b, sizeof b, "lyra: execl failed %d\n", errno); (void)!write(k, b, n); close(k); }
         _exit(127);
     }
     fcntl(master, F_SETFL, fcntl(master, F_GETFL, 0) | O_NONBLOCK);
-    int k = open("/dev/kmsg", 1);
-    if (k >= 0) { char b[80]; int n = snprintf(b, sizeof b, "lyra: pty pid=%d fd=%d\n", (int)pid, master); (void)!write(k, b, n); close(k); }
     t->master = master;
     t->pid = pid;
     return 0;
 }
+
+int term_start_shell(Term *t) {
+    return spawn_pty(t, NULL, "lyra:\\w# ");
+}
+
+int term_start(Term *t, char *const argv[]) {
+    return spawn_pty(t, argv, NULL);
+}
+
+/* ------------------------------------------------------------------ */
+/* CSI                                                                 */
+/* ------------------------------------------------------------------ */
+
+static int param(const char *s, int idx, int def) {
+    int n = 0, cur = 0, seen = 0;
+    for (const char *p = s; ; p++) {
+        if (*p == ';' || *p == 0) {
+            if (n == idx) return seen ? cur : def;
+            n++;
+            cur = 0;
+            seen = 0;
+            if (!*p) break;
+        } else if (*p >= '0' && *p <= '9') {
+            cur = cur * 10 + (*p - '0');
+            seen = 1;
+        }
+    }
+    return def;
+}
+
+static void clear_to(Term *t, int mode) {          /* ED */
+    if (mode == 0) {
+        row_clear(t, t->cy, t->cx, t->cols - 1);
+        for (int y = t->cy + 1; y < t->rows; y++) row_clear(t, y, 0, t->cols - 1);
+    } else if (mode == 1) {
+        for (int y = 0; y < t->cy; y++) row_clear(t, y, 0, t->cols - 1);
+        row_clear(t, t->cy, 0, t->cx);
+    } else {
+        screen_clear(t);
+        t->cx = t->cy = 0;
+    }
+}
+
+static void clear_line(Term *t, int mode) {        /* EL */
+    if (mode == 0) row_clear(t, t->cy, t->cx, t->cols - 1);
+    else if (mode == 1) row_clear(t, t->cy, 0, t->cx);
+    else row_clear(t, t->cy, 0, t->cols - 1);
+}
+
+static void alt_enter(Term *t) {
+    if (t->alt_on) return;
+    memcpy(t->alt_ch, t->ch, sizeof t->ch);
+    memcpy(t->alt_attr, t->attr, sizeof t->attr);
+    t->alt_cx = t->cx;
+    t->alt_cy = t->cy;
+    t->alt_on = 1;
+    screen_clear(t);
+    t->cx = t->cy = 0;
+    t->wrap_pending = 0;
+    t->top = 0;
+    t->bot = t->rows - 1;
+}
+
+static void alt_leave(Term *t) {
+    if (!t->alt_on) return;
+    memcpy(t->ch, t->alt_ch, sizeof t->ch);
+    memcpy(t->attr, t->alt_attr, sizeof t->attr);
+    t->cx = t->alt_cx;
+    t->cy = t->alt_cy;
+    t->alt_on = 0;
+    t->wrap_pending = 0;
+    t->top = 0;
+    t->bot = t->rows - 1;
+}
+
+static void do_csi(Term *t, char final) {
+    t->csi[t->csilen] = 0;
+    const char *p = t->csi;
+#ifdef TRACE
+    fprintf(stderr, "CSI [%s] %c\n", p, final);
+#endif
+    int priv = t->csi_private;
+
+    switch (final) {
+    case 'A': {
+        int n = param(p, 0, 1);
+        t->cy -= n;
+        if (t->cy < t->top) t->cy = t->top;
+        t->wrap_pending = 0;
+        break;
+    }
+    case 'B': {
+        int n = param(p, 0, 1);
+        t->cy += n;
+        if (t->cy > t->bot) t->cy = t->bot;
+        t->wrap_pending = 0;
+        break;
+    }
+    case 'C': {
+        int n = param(p, 0, 1);
+        t->cx += n;
+        if (t->cx >= t->cols) t->cx = t->cols - 1;
+        t->wrap_pending = 0;
+        break;
+    }
+    case 'D': {
+        int n = param(p, 0, 1);
+        t->cx -= n;
+        if (t->cx < 0) t->cx = 0;
+        t->wrap_pending = 0;
+        break;
+    }
+    case 'H':
+    case 'f': {
+        int r = param(p, 0, 1), c = param(p, 1, 1);
+        if (r < 1) r = 1;
+        if (c < 1) c = 1;
+        if (r > t->rows) r = t->rows;
+        if (c > t->cols) c = t->cols;
+        t->cy = r - 1;
+        t->cx = c - 1;
+        /* never park the cursor on the second half of a wide glyph */
+        if (t->ch[t->cy][t->cx] == TERM_CONT && t->cx > 0) t->cx--;
+        t->wrap_pending = 0;
+        break;
+    }
+    case 'G': {
+        int c = param(p, 0, 1);
+        if (c < 1) c = 1;
+        if (c > t->cols) c = t->cols;
+        t->cx = c - 1;
+        t->wrap_pending = 0;
+        break;
+    }
+    case 'd': {
+        int r = param(p, 0, 1);
+        if (r < 1) r = 1;
+        if (r > t->rows) r = t->rows;
+        t->cy = r - 1;
+        t->wrap_pending = 0;
+        break;
+    }
+    case 'e': {
+        int n = param(p, 0, 1);
+        t->cy += n;
+        if (t->cy > t->bot) t->cy = t->bot;
+        break;
+    }
+    case 'P': {
+        int n = param(p, 0, 1);
+        if (n > t->cols - t->cx) n = t->cols - t->cx;
+        memmove(&t->ch[t->cy][t->cx], &t->ch[t->cy][t->cx + n],
+                (size_t)(t->cols - t->cx - n) * sizeof(u32));
+        memmove(&t->attr[t->cy][t->cx], &t->attr[t->cy][t->cx + n],
+                (size_t)(t->cols - t->cx - n));
+        row_clear(t, t->cy, t->cols - n, t->cols - 1);
+        break;
+    }
+    case '@': {
+        int n = param(p, 0, 1);
+        if (n > t->cols - t->cx) n = t->cols - t->cx;
+        memmove(&t->ch[t->cy][t->cx + n], &t->ch[t->cy][t->cx],
+                (size_t)(t->cols - t->cx - n) * sizeof(u32));
+        memmove(&t->attr[t->cy][t->cx + n], &t->attr[t->cy][t->cx],
+                (size_t)(t->cols - t->cx - n));
+        row_clear(t, t->cy, t->cx, t->cx + n - 1);
+        break;
+    }
+    case 'X': {
+        int n = param(p, 0, 1);
+        if (t->cx + n > t->cols) n = t->cols - t->cx;
+        row_clear(t, t->cy, t->cx, t->cx + n - 1);
+        break;
+    }
+    case 'L': {
+        int n = param(p, 0, 1);
+        int save = t->top;
+        t->top = t->cy;
+        scroll_down_region(t, n);
+        t->top = save;
+        break;
+    }
+    case 'M': {
+        int n = param(p, 0, 1);
+        int save = t->top;
+        t->top = t->cy;
+        scroll_up_region(t, n);
+        t->top = save;
+        break;
+    }
+    case 'J': clear_to(t, param(p, 0, 0)); break;
+    case 'K': clear_line(t, param(p, 0, 0)); break;
+    case 'S': scroll_up_region(t, param(p, 0, 1)); break;
+    case 'T': scroll_down_region(t, param(p, 0, 1)); break;
+    case 'm': {
+        int n = 0, cur = 0, seen = 0;
+        for (const char *q = p; ; q++) {
+            if (*q == ';' || *q == 0) {
+                int v = seen ? cur : 0;
+                if (v == 0) t->cur_attr = 0;
+                else if (v == 1) t->cur_attr |= TA_BOLD;
+                else if (v == 7) t->cur_attr |= TA_REVERSE;
+                else if (v == 22) t->cur_attr &= ~TA_BOLD;
+                else if (v == 27) t->cur_attr &= ~TA_REVERSE;
+                n++;
+                cur = 0;
+                seen = 0;
+                if (!*q) break;
+            } else if (*q >= '0' && *q <= '9') {
+                cur = cur * 10 + (*q - '0');
+                seen = 1;
+            }
+        }
+        (void)n;
+        break;
+    }
+    case 'r': {
+        int a = param(p, 0, 1), b = param(p, 1, t->rows);
+        if (a < 1) a = 1;
+        if (b > t->rows) b = t->rows;
+        if (b - a < 1) { a = 1; b = t->rows; }
+        t->top = a - 1;
+        t->bot = b - 1;
+        t->cx = t->cy = 0;
+        t->wrap_pending = 0;
+        break;
+    }
+    case 's': t->saved_cx = t->cx; t->saved_cy = t->cy; break;
+    case 'u': t->cx = t->saved_cx; t->cy = t->saved_cy; break;
+    case 'h':
+    case 'l': {
+        int on = (final == 'h');
+        if (!priv) break;
+        int n = param(p, 0, 0);
+        if (n == 1049) { if (on) alt_enter(t); else alt_leave(t); }
+        else if (n == 25) t->cursor_on = on;
+        /* 1047/47: alternate screen without cursor save; treat the same */
+        else if (n == 1047 || n == 47) { if (on) alt_enter(t); else alt_leave(t); }
+        break;
+    }
+    default: break;
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* input                                                               */
+/* ------------------------------------------------------------------ */
 
 void term_feed(Term *t, const char *buf, int n) {
     for (int i = 0; i < n; i++) {
@@ -139,25 +441,30 @@ void term_feed(Term *t, const char *buf, int n) {
                 put_ch(t, '?');
             }
         } else if (t->esc == 1) {
-            if (c == '[') { t->esc = 2; t->csilen = 0; }
-            else t->esc = 0;
+            if (c == '[') {
+                t->esc = 2; t->csilen = 0; t->csi[0] = 0; t->csi_private = 0;
+            } else if (c == '(' || c == ')' || c == '*' || c == '+' ||
+                       c == '-' || c == '.' || c == '/' || c == '#' ||
+                       c == '%') {
+                /* charset / keypad designator: swallow the next byte too,
+                   otherwise ESC(B leaves a stray 'B' on screen */
+                t->esc = 3;
+            } else if (c == '7') {
+                t->saved_cx = t->cx; t->saved_cy = t->cy; t->esc = 0;
+            } else if (c == '8') {
+                t->cx = t->saved_cx; t->cy = t->saved_cy; t->esc = 0;
+            } else {
+                t->esc = 0;      /* ESC ( B and friends: nothing to do */
+            }
+        } else if (t->esc == 3) {
+            t->esc = 0;
         } else {
             if (c >= 0x40 && c <= 0x7e) {
-                if (c == 'K') {
-                    for (int x = t->cx; x < t->cols; x++) t->ch[t->cy][x] = ' ';
-                } else if (c == 'J') {
-                    for (int y = 0; y < t->rows; y++)
-                        for (int x = 0; x < TERM_MAX_COLS; x++) t->ch[y][x] = ' ';
-                    t->cx = t->cy = 0;
-                } else if (c == 'H' || c == 'f') {
-                    t->cx = t->cy = 0;
-                } else if (c == 'A') { if (t->cy > 0) t->cy--; }
-                else if (c == 'B') { if (t->cy + 1 < t->rows) t->cy++; }
-                else if (c == 'C') { if (t->cx + 1 < t->cols) t->cx++; }
-                else if (c == 'D') { if (t->cx > 0) t->cx--; }
+                do_csi(t, (char)c);
                 t->esc = 0;
             } else if (t->csilen < (int)sizeof(t->csi) - 1) {
-                t->csi[t->csilen++] = (char)c;
+                if (t->csilen == 0 && c == '?') t->csi_private = 1;
+                else t->csi[t->csilen++] = (char)c;
             }
         }
     }
@@ -208,27 +515,47 @@ int term_pump(Term *t) {
     for (;;) {
         int n = (int)read(t->master, buf, sizeof buf);
         if (n > 0) { term_feed(t, buf, n); total += n; continue; }
+        if (n == 0 || (n < 0 && errno == EIO)) {
+            close(t->master);
+            t->master = -1;
+        }
         break;
     }
     return total;
 }
 
+/* ------------------------------------------------------------------ */
+/* drawing                                                             */
+/* ------------------------------------------------------------------ */
+
 void term_draw(Term *t, int x, int y, int cellw, int cellh, int cursor) {
     const u32 fg = rgb(205, 214, 235);
+    const u32 bright = rgb(245, 248, 255);
+    const u32 bg = t->bg;
+
     for (int r = 0; r < t->rows; r++) {
         int last = t->cols - 1;
-        while (last >= 0 && (t->ch[r][last] == ' ' || t->ch[r][last] == 0 ||
-                             t->ch[r][last] == TERM_CONT)) last--;
+        while (last >= 0 && t->ch[r][last] == ' ' && !(t->attr[r][last] & TA_REVERSE))
+            last--;
         for (int i = 0; i <= last; i++) {
             u32 c = t->ch[r][i];
-            if (c == ' ' || c == 0 || c == TERM_CONT) continue;
+            if (c == TERM_CONT) continue;
+            unsigned char a = t->attr[r][i];
+            int w = (i + 1 < t->cols && t->ch[r][i + 1] == TERM_CONT) ? 2 : 1;
+            u32 colour = (a & TA_BOLD) ? bright : fg;
+
+            if (a & TA_REVERSE) {
+                fill_rect(x + i * cellw, y + r * cellh, w * cellw, cellh, colour);
+                colour = bg;
+            }
+            if (c == ' ' || c == 0) continue;
             if (c < 128)
-                draw_char(x + i * cellw, y + r * cellh, c, fg, &g_font_mono, 0);
+                draw_char(x + i * cellw, y + r * cellh, c, colour, &g_font_mono, 0);
             else
-                draw_char(x + i * cellw, y + r * cellh, c, fg, &g_font_term_cjk, 0);
+                draw_char(x + i * cellw, y + r * cellh, c, colour, &g_font_term_cjk, 0);
         }
     }
-    if (cursor) {
+    if (cursor && t->cursor_on) {
         fill_rect(x + t->cx * cellw, y + t->cy * cellh + cellh - 2,
                   cellw, 2, rgb(96, 156, 236));
     }

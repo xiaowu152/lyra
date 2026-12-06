@@ -21,7 +21,8 @@ Lweios / LOS，11-26 才定名 Lyra。那一段只作历史参考，里面的目
 ## 1. 三条硬约束
 
 1. **不换骨头。** 内核、busybox、Xorg、GRUB、shim 都是上游的，我们只写"脸"和安装逻辑。
-   不要提议"自己写内核/自己写 X"。
+   不要提议"自己写内核/自己写 X"。唯一的例外是 `minimal` 的内核：它由
+   `tools/build-kernel.sh` 从上游源码按 tinyconfig 构建，仍然不是我们写的。
 2. **不扩大改动范围。** 用户说"文件管理器太黑"就只动文件管理器，不要顺手把全系统刷白。
    2026-12-06 干过一次，被要求整份回退，代价是两个提交和一次全量重编。
    改动前先问自己：这句话的主语是谁？
@@ -93,13 +94,25 @@ make -s VARIANT=latest wm fm       # 只重编 WM 和文件管理器
 
 ## 7. 发布流程
 
-1. 改版本号：`src/boot.c` 的 `Lyra 1.1`、`src/installer.c` 的 menuentry、`variants/*.mk`。
+1. 改版本号：只改根目录 `VERSION`。`build.sh`、`boot.c`、`installer.c`、
+   `variants/*.mk` 都从它读；发布前跑
+   `grep -rn "Lyra 1\.[0-9]" --exclude-dir=docs .`，除历史文档外必须为空。
 2. `VARIANT=... tools/build.sh` 三个分支全编。
 3. 拷到 `dist/lyra-<ver>-{latest,stable,minimal}.iso`，重算 `dist/SHA256SUMS`，
    `sha256sum -c` 必须全过。
 4. 提交用一句话说清"改了什么、为什么"，不要 `update`。
 5. 推 GitHub：`main`；token 只放命令行环境变量，不写进 `.git/config`。
 6. Release：tag `v<ver>`，正文用 `RELEASE-NOTES-<ver>.md`，资产是三个 ISO + SHA256SUMS。
+
+## 7.5 功能完成的定义
+
+**命令能跑通不算完成，用户不用终端能走完才算。**
+
+反面例子：1.1 的组件系统能下载、校验、解包、写进 `/bin`，但装完没有入口，
+用户还得开终端敲名字——整条价值链断在最后一步。1.2 的程序屋就是补这一步。
+
+验收时问自己：一个不会用终端的人，从开机到用上这个功能，中间要不要打字？
+要，就没做完。
 
 ## 8. GitHub 的现实
 

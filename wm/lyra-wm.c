@@ -36,6 +36,7 @@
 #include "../src/font.h"
 #undef Font
 #include "../src/icons.h"
+#include "../src/appgrid.h"
 
 #define C_BGC    0x080a12u
 #define C_BG2C   0x111626u
@@ -51,7 +52,7 @@
 #define RADIUS   14
 
 /* The dock: five slots, always centred, never scrolled. */
-#define DOCK_N     5
+#define DOCK_N     6
 #define DOCK_ICON  40
 #define DOCK_GAP   18
 #define DOCK_PAD   28
@@ -111,8 +112,10 @@ static Origin g_from;
 static int last_minute;
 static int trace;
 
-static const u32 dock_col[DOCK_N] = { 0x3a78dc, 0x3ab48c, 0x8c6edc, 0xdc9646, 0x5a647d };
-static const int dock_glyph[DOCK_N] = { ICON_GLOBE, ICON_TERM, ICON_FOLDER,
+static const u32 dock_col[DOCK_N] = { 0x4a5568, 0x3a78dc, 0x3ab48c, 0x8c6edc,
+                                      0xdc9646, 0x5a647d };
+/* -1 is the launchpad: four little squares, drawn by hand */
+static const int dock_glyph[DOCK_N] = { -1, ICON_GLOBE, ICON_TERM, ICON_FOLDER,
                                         ICON_WIFI, ICON_MIN };
 
 /* ---------------------------------------------------------------- */
@@ -180,10 +183,38 @@ static void icon_draw_scaled(int id, int size, int cx, int cy, u32 color) {
 /* wallpaper                                                        */
 /* ---------------------------------------------------------------- */
 
+/* the launchpad is an overlay owned by the wm: it draws on the same canvas
+   as the wallpaper, so there is no second window to decorate */
+static void draw_toast(void);
+static int grid_on, grid_hover = -1, grid_sel, grid_page;
+static int anim_on = 1;
+static int toast_live;
+static long long toast_t0;
+static char toast[48];
+static long long grid_t0;
+static AppEntry apps[APP_MAX];
+static int napps;
+
+static int grid_offset(void) {
+    if (!grid_on || !anim_on) return 0;
+    long long dt = now_ms() - grid_t0;
+    if (dt >= 220) return 0;
+    float t = (float)dt / 220.0f;
+    float e = 1.0f - powf(1.0f - t, 3.0f);
+    return (int)(40.0f * (1.0f - e));
+}
+
 static void draw_base(void) {
     canvas_begin(&base);
 
     vgrad(0, 0, sw, sh, C_BGC, C_BG2C);
+
+    if (grid_on) {
+        app_draw(napps, apps, grid_page, grid_hover, grid_sel, sw, sh,
+                 grid_offset());
+        draw_toast();
+        return;
+    }
 
     /* the mark is gone from the wallpaper: a wordmark is enough */
     draw_text(86, 78, "Lyra", C_TEXTC, &g_font_brand);
@@ -206,6 +237,8 @@ static void draw_base(void) {
         snprintf(st, sizeof st, "%d 个窗口", nwins);
     int swd = text_width(st, &g_font_body);
     draw_text(sw - 34 - swd, 104, st, C_DIMC, &g_font_body);
+
+    draw_toast();
 }
 
 /* ---------------------------------------------------------------- */
@@ -279,14 +312,25 @@ static void draw_dock(void) {
         fill_round_alpha(x + 1, y + 2, s, s, r, 0x000000, 90);
         fill_round(x, y, s, s, r, dock_col[i]);
         fill_round_alpha(x, y, s, s, r, 0xffffff, 16);
-        icon_draw_scaled(dock_glyph[i], s * 28 / DOCK_ICON, x + s / 2, y + s / 2,
-                         0xffffff);
+        if (dock_glyph[i] < 0) {
+            int g = s * 12 / DOCK_ICON, gap = s * 4 / DOCK_ICON;
+            int ox = x + (s - (2 * g + gap)) / 2;
+            int oy = y + (s - (2 * g + gap)) / 2;
+            for (int a = 0; a < 2; a++)
+                for (int b = 0; b < 2; b++)
+                    fill_round(ox + a * (g + gap), oy + b * (g + gap), g, g,
+                               g / 4, 0xffffff);
+        } else {
+            icon_draw_scaled(dock_glyph[i], s * 28 / DOCK_ICON, x + s / 2,
+                             y + s / 2, 0xffffff);
+        }
     }
 }
 
 /* Only the strip above the dock is redrawn: the icons grow out of the bar,
    so the strip has to start well above it.  Everything below stays put. */
 static void dock_flush(void) {
+    if (grid_on) return;
     int y0 = dock_dy - 96;
     if (y0 < 0) y0 = 0;
     int hh = sh - y0;
@@ -325,6 +369,8 @@ static void dock_hover(int mx, int my) {
 }
 
 static int anim_active(void) {
+    if (toast_live && now_ms() - toast_t0 < 1600) return 1;
+    if (grid_on && anim_on && now_ms() - grid_t0 < 230) return 1;
     for (int i = 0; i < DOCK_N; i++) {
         if (fabsf(mag[i] - magt[i]) > 0.002f) return 1;
         if (fabsf(magv[i]) > 0.002f) return 1;
@@ -340,6 +386,20 @@ static int anim_active(void) {
    slow one the frames get skipped, not stretched. */
 static void anim_step(long long dt_ms) {
     if (!anim_active()) return;
+    if (toast_live && now_ms() - toast_t0 >= 1600) {
+        toast_live = 0;
+        draw_base();
+        publish();
+    }
+    if (!anim_on) {
+        for (int i = 0; i < DOCK_N; i++) { mag[i] = magt[i]; magv[i] = 0; pulse[i] = 0; hop_on[i] = 0; }
+        return;
+    }
+    if (grid_on && now_ms() - grid_t0 < 230) {
+        draw_base();
+        publish();
+        return;
+    }
     int steps = (int)(dt_ms / 16);
     if (steps < 1) steps = 1;
     if (steps > 6) steps = 6;
@@ -414,6 +474,7 @@ static void set_name(Win *w) {
 static void focus(Win *w) {
     if (!w) {
         focused = 0;
+        XSetInputFocus(dpy, root, RevertToPointerRoot, CurrentTime);
         for (int i = 0; i < nwins; i++) draw_title(&wins[i], 0);
         return;
     }
@@ -563,6 +624,7 @@ static void tween_rect(Win *w, int ax, int ay, int aw, int ah,
 }
 
 static void tween(Win *w, int tx, int ty, int tw, int th, int ms, int move_client) {
+    if (!anim_on) { frame_geom(w, tx, ty, tw, th, move_client); return; }
     tween_rect(w, w->x, w->y,
                w->w + 2 * BORDER, w->h + TITLE_H + 2 * BORDER,
                tx, ty, tw, th, ms, move_client);
@@ -770,6 +832,46 @@ static void spawn(char *const argv[]) {
     }
 }
 
+static void spawn(char *const argv[]);
+
+static void grid_open(void) {
+    XSetInputFocus(dpy, root, RevertToPointerRoot, CurrentTime);
+    int n = app_scan(apps, APP_MAX);
+    int keep = 0;
+    for (int i = 0; i < n; i++)
+        if (apps[i].type != APP_CLI) apps[keep++] = apps[i];
+    napps = keep;
+    grid_on = 1;
+    grid_t0 = now_ms();
+    grid_hover = -1;
+    grid_sel = 0;
+    grid_page = 0;
+    draw_base();
+    publish();
+}
+
+static void grid_close(void) {
+    if (!grid_on) return;
+    grid_on = 0;
+    grid_hover = -1;
+    draw_base();
+    publish();
+}
+
+static void grid_launch(int i) {
+    if (i < 0 || i >= napps) return;
+    if (apps[i].type == APP_GUI) {
+        char *av[] = { apps[i].exec, NULL };
+        spawn(av);
+    } else if (apps[i].type == APP_TUI) {
+        char *av[] = { "/usr/bin/lyra-term", apps[i].exec, NULL };
+        spawn(av);
+        return;              /* the grid stays behind: closing the term
+                                lands you back on the same page */
+    }
+    grid_close();
+}
+
 static void dock_click(int x, int y) {
     int xs[DOCK_N], ys[DOCK_N], ss[DOCK_N];
     dock_layout(xs, ys, ss);
@@ -798,10 +900,11 @@ static void dock_click(int x, int y) {
     static char *fm[]   = { "/usr/bin/lyra-fm", NULL };
 
     switch (hit) {
-    case 0: spawn(eyes); break;
-    case 1: spawn(term); break;
-    case 2: spawn(fm);   break;
-    case 4: restore_last(); g_from.valid = 0; break;  /* last slot is the way back */
+    case 0: grid_open(); g_from.valid = 0; break;
+    case 1: spawn(eyes); break;
+    case 2: spawn(term); break;
+    case 3: spawn(fm);   break;
+    case 5: restore_last(); g_from.valid = 0; break;  /* last slot is the way back */
     default: g_from.valid = 0; break;
     }
 }
@@ -815,6 +918,29 @@ static int on_xerror(Display *d, XErrorEvent *e) {
     if (e->error_code != BadWindow && e->error_code != BadMatch)
         fprintf(stderr, "lyra-wm: X error %d\n", e->error_code);
     return 0;
+}
+
+static void toggle_anim(void) {
+    anim_on = !anim_on;
+    int f = open("/etc/lyra/anim", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (f >= 0) {
+        char b[4]; int n = snprintf(b, sizeof b, "%d\n", anim_on);
+        (void)!write(f, b, n);
+        close(f);
+    }
+    snprintf(toast, sizeof toast, "动画：%s", anim_on ? "开" : "关");
+    toast_live = 1;
+    toast_t0 = now_ms();
+    draw_base();
+    publish();
+}
+
+static void draw_toast(void) {
+    if (!toast_live) return;
+    int tw = text_width(toast, &g_font_body);
+    int bx = (sw - tw) / 2, by = sh - 150;
+    fill_round_alpha(bx - 18, by - 10, tw + 36, 36, 12, 0x111625, 220);
+    draw_text(bx, by, toast, C_TEXTC, &g_font_body);
 }
 
 static void handle(XEvent *ev) {
@@ -888,6 +1014,16 @@ static void handle(XEvent *ev) {
         break;
 
     case MotionNotify:
+        if (grid_on && ev->xmotion.window == root) {
+            int h = app_hit(napps, grid_page, ev->xmotion.x,
+                            ev->xmotion.y - grid_offset(), sw, sh);
+            if (h != grid_hover) {
+                grid_hover = h;
+                draw_base();
+                publish();
+            }
+            break;
+        }
         if (ev->xmotion.window == root)
             dock_hover(ev->xmotion.x, ev->xmotion.y);
         break;
@@ -898,6 +1034,13 @@ static void handle(XEvent *ev) {
         break;
 
     case ButtonPress: {
+        if (grid_on && ev->xbutton.window == root) {
+            int h = app_hit(napps, grid_page, ev->xbutton.x,
+                            ev->xbutton.y - grid_offset(), sw, sh);
+            if (h >= 0) { grid_sel = h; grid_launch(h); }
+            else grid_close();
+            break;
+        }
         if (ev->xbutton.window == root) {
             focus(NULL);
             dock_click(ev->xbutton.x, ev->xbutton.y);
@@ -935,15 +1078,42 @@ static void handle(XEvent *ev) {
 
     case KeyPress: {
         KeyCode k = ev->xkey.keycode;
+        if (k == XKeysymToKeycode(dpy, XK_F5)) { toggle_anim(); break; }
+        if (grid_on) {
+            if (k == XKeysymToKeycode(dpy, XK_Escape) ||
+                k == XKeysymToKeycode(dpy, XK_a) ||
+                k == XKeysymToKeycode(dpy, XK_A)) { grid_close(); break; }
+            if (k == XKeysymToKeycode(dpy, XK_Left)  && grid_sel > 0) grid_sel--;
+            if (k == XKeysymToKeycode(dpy, XK_Right) && grid_sel + 1 < napps) grid_sel++;
+            if (k == XKeysymToKeycode(dpy, XK_Up)    && grid_sel >= 4) grid_sel -= 4;
+            if (k == XKeysymToKeycode(dpy, XK_Down)  && grid_sel + 4 < napps) grid_sel += 4;
+            if (k == XKeysymToKeycode(dpy, XK_Prior) && grid_page > 0) {
+                grid_page--; grid_sel = grid_page * 12;
+            }
+            if (k == XKeysymToKeycode(dpy, XK_Next) && (grid_page + 1) * 12 < napps) {
+                grid_page++; grid_sel = grid_page * 12;
+            }
+            if (k == XKeysymToKeycode(dpy, XK_Return)) { grid_launch(grid_sel); break; }
+            if (grid_sel >= napps) grid_sel = napps ? napps - 1 : 0;
+            grid_page = grid_sel / 12;
+            draw_base();
+            publish();
+            break;
+        }
+        if ((k == XKeysymToKeycode(dpy, XK_a) || k == XKeysymToKeycode(dpy, XK_A)) &&
+            !focused) {
+            grid_open();
+            break;
+        }
         if (k == XKeysymToKeycode(dpy, XK_F2)) {
             /* the keyboard path takes the same road as the click: the
                terminal grows out of the terminal icon */
             int xs[DOCK_N], ys[DOCK_N], ss[DOCK_N];
             dock_layout(xs, ys, ss);
-            pulse[1] = 1.0f;
-            hop_on[1] = 1;
-            hop_t0[1] = now_ms();
-            g_from = (Origin){ 1, xs[1], ys[1], ss[1], ss[1], now_ms() };
+            pulse[2] = 1.0f;
+            hop_on[2] = 1;
+            hop_t0[2] = now_ms();
+            g_from = (Origin){ 2, xs[2], ys[2], ss[2], ss[2], now_ms() };
             static char *term[] = { "/usr/bin/xterm", "-geometry", "84x24+140+120",
                                     "-bg", "#0b1220", "-fg", "#e8edf7", "-fn", "fixed", NULL };
             spawn(term);
@@ -995,7 +1165,7 @@ int main(void) {
 
     XSelectInput(dpy, root,
                  SubstructureRedirectMask | SubstructureNotifyMask |
-                 ButtonPressMask | StructureNotifyMask |
+                 ButtonPressMask | StructureNotifyMask | KeyPressMask |
                  PointerMotionMask | EnterWindowMask | LeaveWindowMask);
 
     gc = XCreateGC(dpy, root, 0, NULL);
@@ -1045,6 +1215,10 @@ int main(void) {
         if (kids) XFree(kids);
     }
 
+    {
+        FILE *af = fopen("/etc/lyra/anim", "r");
+        if (af) { int v = 1; if (fscanf(af, "%d", &v) == 1) anim_on = v; fclose(af); }
+    }
     draw_base();
     publish();
 
