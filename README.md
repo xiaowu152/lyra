@@ -727,7 +727,7 @@ mbedTLS（Apache-2.0），以及组件仓库里的 nano / Lua / SQLite / TCC / d
 ```
 lyra/
 ├── AGENTS.md           给接手仓库的 AI 的规范（动文件前先读）
-├── docs/               决策记录 decisions.md 与会话纪要 sessions/
+├── docs/               决策记录、会话纪要；archive/ 是改名前的 weios
 ├── src/                init（PID 1）、安装器、组件目录、终端、fb、字体、图标
 │   ├── boot.c          开机页、缩小左滑的转场、登录页与密码
 │   ├── xorgconf.c      按 evdev capability 写 xorg.conf

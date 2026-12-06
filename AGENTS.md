@@ -14,6 +14,10 @@ Xorg、GRUB 是别人的二进制。三个分支共用同一份源码，差异�
 - `stable` — Arch 6.18 LTS + X11，约 52 MB
 - `minimal` — 自建 6.18 tinyconfig，无 X，约 19 MB
 
+`docs/archive/weios-lweios/` 是改名前的记录：2026-11-09 从零写「weios」，中间叫过
+Lweios / LOS，11-26 才定名 Lyra。那一段只作历史参考，里面的目标和约束不作数，
+别拿旧规矩套新项目。
+
 ## 1. 三条硬约束
 
 1. **不换骨头。** 内核、busybox、Xorg、GRUB、shim 都是上游的，我们只写"脸"和安装逻辑。
