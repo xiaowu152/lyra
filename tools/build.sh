@@ -65,15 +65,19 @@ WITH_X11=$(V WITH_X11)
 if [ "$WITH_X11" = 1 ] && [ -d vendor/x11 ]; then
     cp -a vendor/x11/. rootfs/
     mkdir -p rootfs/etc/X11 rootfs/etc/lyra rootfs/tmp rootfs/run
-    make -s VARIANT="$VARIANT" wm fm term
+    make -s VARIANT="$VARIANT" wm fm term xapps
     cp "build/$VARIANT/lyra-wm" rootfs/usr/bin/lyra-wm
     cp "build/$VARIANT/lyra-fm" rootfs/usr/bin/lyra-fm
     cp "build/$VARIANT/lyra-term" rootfs/usr/bin/lyra-term
+    cp "build/$VARIANT/lyra-store" rootfs/usr/bin/lyra-store
+    cp "build/$VARIANT/lyra-install" rootfs/usr/bin/lyra-install
     mkdir -p rootfs/usr/share/app
     printf '文件管理器\n/usr/bin/lyra-fm\ntype=gui\n' > rootfs/usr/share/app/lyra-fm.entry
     printf '终端\n/usr/bin/xterm\ntype=gui\n' > rootfs/usr/share/app/xterm.entry
+    printf '组件目录\n/usr/bin/lyra-store\ntype=gui\n' > rootfs/usr/share/app/lyra-store.entry
     chmod +x rootfs/usr/bin/xterm rootfs/usr/bin/xkbcomp rootfs/usr/bin/xeyes \
-             rootfs/usr/bin/lyra-wm rootfs/usr/bin/lyra-fm rootfs/usr/bin/lyra-term rootfs/usr/lib/xorg/Xorg
+             rootfs/usr/bin/lyra-wm rootfs/usr/bin/lyra-fm rootfs/usr/bin/lyra-term \
+             rootfs/usr/bin/lyra-store rootfs/usr/bin/lyra-install rootfs/usr/lib/xorg/Xorg
     echo "x11    : $(du -sh vendor/x11 | cut -f1) ($(find vendor/x11 -type f | wc -l) files)"
 fi
 

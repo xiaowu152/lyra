@@ -514,6 +514,16 @@ void boot_intro(int kbd, int mouse, const BootInfo *bi) {
     usleep(420000);
     if (kbd < 0) return;
 
+    /* A live disc has no account to unlock.  The login page exists to
+       protect an installed system's root; on a disc it would only ask the
+       user to invent a password that dies with the power. */
+    if (bi->live) {
+        text_c(g_fb.h / 2 + 112, "Live 会话 · 无需密码", C_DIM, &g_font_small);
+        fb_flush();
+        usleep(620000);
+        return;
+    }
+
     int W = g_fb.w, H = g_fb.h;
     size_t sz = (size_t)W * H * 4;
     u32 *snap = malloc(sz), *bg = malloc(sz);

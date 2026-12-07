@@ -14,6 +14,15 @@
 #include "fb.h"
 #include "font.h"
 #include "icons.h"
+#include "keymap.h"
+#include "sha256.h"
+
+#ifdef X11_UI
+#include "xui.h"
+#define ui_flush() xui_flush()
+#else
+#define ui_flush() fb_flush()
+#endif
 
 #include <dirent.h>
 #include <errno.h>
@@ -63,13 +72,18 @@ typedef struct {
 } Disk;
 
 typedef struct {
-    int page;                   /* 0 pick, 1 mode, 2 confirm, 3 install, 4 done, 5 fail */
+    int page;                   /* 0 pick 1 mode 2 password 3 confirm 4 install
+                                   5 done 6 fail */
     int sel;
     int mode;                   /* 0 typical, 1 portable, 2 pocket */
     int step;                   /* index of the running step */
     int state[6];               /* 0 pending, 1 running, 2 done, 3 failed */
     int pct;                    /* -1 = busy, no number */
     char msg[200];
+    char pw[36];                /* the field being typed */
+    char pwfirst[36];           /* what was typed the first time */
+    int  pwlen;
+    int  pwstage;               /* 0 choose, 1 repeat */
 } UI;
 
 static Disk g_disks[MAX_DISKS];
@@ -81,10 +95,11 @@ static char g_part[40];         /* "/dev/sda1" or "/dev/sda2" on GPT */
 static int g_efi;               /* the live system booted through UEFI */
 static int g_mok_queued;        /* 0 enrolled, 1 queued, -1 failed */
 static unsigned long long g_part_start = PART_LBA;
+static char g_pw_hash[65];      /* sha256("lyra:" + password), written to the target */
 
 static const char *STEP_NAME[6] = {
-    "写入引导记录", "创建 ext2 文件系统", "复制内核", "复制 initramfs",
-    "安装可选组件", "写入启动配置"
+    "写入引导记录", "创建 ext2 文件系统", "复制内核与 initramfs",
+    "展开系统文件", "安装组件与账户", "写入启动配置"
 };
 
 static const char *MODE_NAME[3] = { "典型安装", "便携安装", "袖珍安装" };
@@ -157,10 +172,10 @@ static void page_bg(int step) {
     draw_text(72, 140, "把一个能自己启动的 Lyra 写进硬盘，之后不再需要这张光盘",
               C_DIM, &g_font_body);
 
-    /* four-step indicator */
-    static const char *labels[4] = { "选择磁盘", "安装方式", "确认", "安装" };
+    /* five-step indicator */
+    static const char *labels[5] = { "选择磁盘", "安装方式", "设置密码", "确认", "安装" };
     int x = 72;
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 5; i++) {
         int on = (i <= step);
         fill_circle(x + 5, 190, 5, on ? C_ACCENT : C_LINE);
         draw_text(x + 18, 182, labels[i], on ? C_TEXT : C_DIM, &g_font_body);
@@ -215,11 +230,14 @@ static void draw_pick(void) {
     else if (g_ndisks > 4)
         draw_text(cx + 28, cy + 372, "还有更多磁盘未显示，这个版本只列出前四块。",
                   C_DIM, &g_font_body);
+    if (g_ndisks && g_disks[g_ui.sel].bytes < 512ULL * 1024 * 1024)
+        draw_text(cx + 28, cy + 380, "这块磁盘小于 512 MB，放不下系统文件。",
+                  C_AMBER, &g_font_body);
     hint("↑ ↓ 选择磁盘    Enter 继续    Esc 返回");
 }
 
 static void draw_confirm(void) {
-    page_bg(1);
+    page_bg(3);
     int cx = 72, cy = 228, cw = g_fb.w - 144, ch = 400;
     card(cx, cy, cw, ch);
 
@@ -237,12 +255,13 @@ static void draw_confirm(void) {
 
     char dev[64];
     snprintf(dev, sizeof dev, "/dev/%.20s", g_disks[g_ui.sel].name);
-    static const char *k[6] = { "磁盘", "容量", "安装方式", "分区方案", "引导方式", "预计占用" };
-    const char *v[6];
+    static const char *k[7] = { "磁盘", "容量", "安装方式", "分区方案",
+                                "引导方式", "登录密码", "预计占用" };
+    const char *v[7];
     char vb[3][64];
     static const char *est[3] = {
-        "约 10 MB（本体 + 全部组件）", "约 8 MB（本体 + 轻量组件）",
-        "约 6 MB（只有本体）"
+        "约 130 MB（系统 + 全部组件）", "约 125 MB（系统 + 轻量组件）",
+        "约 120 MB（只有系统本体）"
     };
     v[0] = dev;
     v[1] = sz;
@@ -250,10 +269,12 @@ static void draw_confirm(void) {
     v[2] = vb[0];
     v[3] = g_efi ? "GPT · ESP 64 MB + ext2 数据区" : "MBR · 单分区 ext2 · 1 MiB 对齐";
     v[4] = g_efi ? "GRUB 2（UEFI · shim 签名链）" : "GRUB 2（BIOS）";
-    v[5] = est[g_ui.mode];
-    for (int i = 0; i < 6; i++) {
-        draw_text(cx + 28, ty + 6 + i * 34, k[i], C_DIM, &g_font_body);
-        draw_text(cx + 150, ty + 6 + i * 34, v[i], C_TEXT, &g_font_body);
+    v[5] = "root · 已设置";
+    v[6] = est[g_ui.mode];
+    for (int i = 0; i < 7; i++) {
+        draw_text(cx + 28, ty + 4 + i * 32, k[i], C_DIM, &g_font_body);
+        draw_text(cx + 150, ty + 4 + i * 32, v[i],
+                  i == 5 ? C_GREEN : C_TEXT, &g_font_body);
     }
 
     hint("Enter 开始安装    Esc 重新选择");
@@ -300,8 +321,47 @@ static void draw_mode(void) {
     hint("↑ ↓ 选择    Enter 继续    Esc 返回");
 }
 
-static void draw_install_page(void) {
+static void pw_field(int x, int y, int w, const char *s, int active) {
+    fill_round(x, y, w, 44, 12, C_PANEL2);
+    stroke_round(x, y, w, 44, 12, active ? C_ACCENT : C_LINE, 255);
+    int n = (int)strlen(s);
+    for (int i = 0; i < n; i++)
+        fill_circle(x + 22 + i * 14, y + 22, 3, C_TEXT);
+    if (active) fill_rect(x + 20 + n * 14, y + 13, 2, 18, C_ACCENT);
+}
+
+static void draw_password(void) {
     page_bg(2);
+    int cx = 72, cy = 236, cw = g_fb.w - 144;
+    draw_text(cx, cy - 28, "这台机器每次启动都会用它解锁", C_DIM, &g_font_body);
+
+    card(cx, cy, cw, 330);
+    draw_text(cx + 28, cy + 18, "设置登录密码", C_TEXT, HEADF);
+    draw_text(cx + 28, cy + 58, "至少 4 位，两次输入要一致。安装完成后第一次启动就要输它。",
+              C_DIM, &g_font_body);
+
+    draw_text(cx + 28, cy + 112, "密码", C_DIM, &g_font_body);
+    pw_field(cx + 120, cy + 96, cw - 180,
+             g_ui.pwstage ? g_ui.pwfirst : g_ui.pw, g_ui.pwstage == 0);
+
+    draw_text(cx + 28, cy + 172, "确认", C_DIM, &g_font_body);
+    pw_field(cx + 120, cy + 156, cw - 180,
+             g_ui.pwstage ? g_ui.pw : "", g_ui.pwstage == 1);
+
+    if (g_ui.msg[0])
+        draw_text(cx + 28, cy + 236, g_ui.msg,
+                  strstr(g_ui.msg, "不一致") || strstr(g_ui.msg, "太短") ? C_RED : C_DIM,
+                  &g_font_body);
+    else
+        draw_text(cx + 28, cy + 236, g_ui.pwstage ? "再输入一次"
+                                                  : "这个密码会写进硬盘，不是 Live 会话的密码",
+                  C_DIM, &g_font_body);
+
+    hint("输入后回车 · Backspace 删除 · Esc 返回");
+}
+
+static void draw_install_page(void) {
+    page_bg(4);
     int cx = 72, cy = 228, cw = g_fb.w - 144, ch = 400;
     card(cx, cy, cw, ch);
     draw_text(cx + 28, cy + 18, "正在安装", C_TEXT, HEADF);
@@ -350,7 +410,7 @@ static void draw_install_page(void) {
 }
 
 static void draw_done(void) {
-    page_bg(2);
+    page_bg(4);
     int cx = 72, cy = 228, cw = g_fb.w - 144, ch = 400;
     card(cx, cy, cw, ch);
     int mid = cx + cw / 2;
@@ -384,7 +444,7 @@ static void draw_done(void) {
 }
 
 static void draw_fail(void) {
-    page_bg(2);
+    page_bg(4);
     int cx = 72, cy = 228, cw = g_fb.w - 144, ch = 400;
     card(cx, cy, cw, ch);
     fill_circle(cx + 56, cy + 56, 21, rgb(62, 28, 26));
@@ -401,17 +461,34 @@ static void draw_fail(void) {
 /* ------------------------------------------------------------------ */
 /* keyboard                                                            */
 /* ------------------------------------------------------------------ */
+static int g_char;              /* printable character of the last press */
+
 static int wait_key(int fd, int *val) {
+#ifdef X11_UI
+    (void)fd;
+    int k = xui_wait_key(val);
+    g_char = xui_char();
+    return k;
+#else
+    static int shift;
     struct input_event ev;
     for (;;) {
         ssize_t n = read(fd, &ev, sizeof ev);
-        if (n == (ssize_t)sizeof ev && ev.type == EV_KEY &&
-            (ev.value == 1 || ev.value == 2)) {
+        if (n != (ssize_t)sizeof ev || ev.type != EV_KEY) {
+            usleep(6000);
+            continue;
+        }
+        if (ev.code == KEY_LEFTSHIFT || ev.code == KEY_RIGHTSHIFT) {
+            shift = ev.value != 0;
+            continue;
+        }
+        if (ev.value == 1 || ev.value == 2) {
             *val = ev.value;
+            g_char = ev.value == 1 ? key_char(ev.code, shift) : 0;
             return ev.code;
         }
-        usleep(6000);
     }
+#endif
 }
 
 /* ------------------------------------------------------------------ */
@@ -421,18 +498,20 @@ static void repaint(void) {
     switch (g_ui.page) {
     case 0: draw_pick(); break;
     case 1: draw_mode(); break;
-    case 2: draw_confirm(); break;
-    case 3: draw_install_page(); break;
-    case 4: draw_done(); break;
+    case 2: draw_password(); break;
+    case 3: draw_confirm(); break;
+    case 4: draw_install_page(); break;
+    case 5: draw_done(); break;
     default: draw_fail(); break;
     }
-    fb_flush();
+    ui_flush();
 }
 
 static void set_step(int i, int st, int pct) {
     g_ui.step = i;
     g_ui.state[i] = st;
     g_ui.pct = pct;
+    if (st == 2) dprintf(1, "lyra: install step %d done\n", i);
     repaint();
 }
 
@@ -981,56 +1060,22 @@ static int copy_tree(const char *src, const char *dst) {
     return err ? -1 : 0;
 }
 
-/* Build the second initramfs: the selected components, plus the catalogue
-   itself so the installed system can still show the list.  Pocket installs
-   carry the catalogue only - nothing is installed, but the page is there. */
-static int g_have_comp;
-
-/* The password lives in the live system's /etc, not in the initramfs that
-   ships on the disc.  A third (tiny) archive carries it onto the disk, so
-   the machine the user just installed asks for the password they just
-   chose instead of asking them to choose one again. */
-static int g_have_user;
-
-static int build_user(void) {
-    g_have_user = 0;
-    if (access("/etc/lyra/shadow", F_OK) != 0) return 0;
-    char cmd[512];
-    snprintf(cmd, sizeof cmd,
-        "{ rm -rf /tmp/uroot && mkdir -p /tmp/uroot/etc/lyra && "
-        "cp /etc/lyra/shadow /tmp/uroot/etc/lyra/shadow && "
-        "chmod 600 /tmp/uroot/etc/lyra/shadow && "
-        "(cd /tmp/uroot && find . | cpio -o -H newc | gzip -9) "
-        "> " MOUNT_DST "/boot/user.cpio.gz; } 2>/tmp/user.log");
-    if (system(cmd) != 0) return -1;
-    g_have_user = 1;
-    return 0;
-}
-
-static int build_components(void) {
-    g_have_comp = 0;
-    /* a source build may not have repo/ at all: the system still installs,
-       it just has nothing optional to offer */
-    if (access("/media/repo/index", F_OK) != 0) return 0;
-    char cmd[1024];
-    int n = snprintf(cmd, sizeof cmd,
-        "{ rm -rf /tmp/croot && mkdir -p /tmp/croot/repo && "
-        "cp /media/repo/index /tmp/croot/repo/index || exit 1; ");
-    if (g_ui.mode != 2 && MODE_LIST[g_ui.mode][0]) {
-        n += snprintf(cmd + n, sizeof cmd - n,
-            "mkdir -p /tmp/croot/var/lib/lyrapkg/installed; "
-            "for c in %s; do tar xzf /media/repo/pkgs/$c-*.tar.gz -C /tmp/croot || exit 1; "
-            "tar tzf /media/repo/pkgs/$c-*.tar.gz > /tmp/croot/var/lib/lyrapkg/installed/$c.files; "
-            ": > /tmp/croot/var/lib/lyrapkg/installed/$c; done; "
-            "mkdir -p /tmp/croot/repo/pkgs && cp /media/repo/pkgs/*.tar.gz /tmp/croot/repo/pkgs/; ",
-            MODE_LIST[g_ui.mode]);
+/* Everything the chosen mode installs, plus whatever the live session
+   already installed: somebody who added five things and then installed the
+   system should not have to add them a second time. */
+static void component_list(char *out, size_t n) {
+    snprintf(out, n, "%s", MODE_LIST[g_ui.mode]);
+    DIR *d = opendir("/var/lib/lyrapkg/installed");
+    if (!d) return;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (e->d_name[0] == '.' || strstr(e->d_name, ".files")) continue;
+        if (strstr(out, e->d_name)) continue;
+        size_t l = strlen(out);
+        if (l && l + 1 < n) { out[l++] = ' '; out[l] = 0; }
+        if (l + strlen(e->d_name) < n) strcat(out, e->d_name);
     }
-    n += snprintf(cmd + n, sizeof cmd - n,
-        "(cd /tmp/croot && find . | cpio -o -H newc | gzip -9) "
-        "> " MOUNT_DST "/boot/components.cpio.gz; } 2>/tmp/comp.log");
-    if (system(cmd) != 0) return -1;
-    g_have_comp = 1;
-    return 0;
+    closedir(d);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1196,30 +1241,61 @@ static int install(const char *src_dir) {
     snprintf(s, sizeof s, "%s/boot/vmlinuz", src_dir);
     snprintf(d, sizeof d, "%s/boot/vmlinuz", MOUNT_DST);
     if (copy_file(s, d, 2) != 0) { umount(MOUNT_DST); return -1; }
-    set_step(2, 2, 100);
-
-    set_step(3, 1, 0);
     snprintf(s, sizeof s, "%s/boot/initramfs.cpio.gz", src_dir);
     snprintf(d, sizeof d, "%s/boot/initramfs.cpio.gz", MOUNT_DST);
     if (copy_file(s, d, 3) != 0) { umount(MOUNT_DST); return -1; }
+    set_step(2, 2, 100);
+
+    /* ---- 3. the system tree itself ---- */
+    set_step(3, 1, -1);
+    {
+        char cmd[600];
+        snprintf(cmd, sizeof cmd,
+            "cd " MOUNT_DST " && /bin/gzip -dc %s/boot/initramfs.cpio.gz "
+            "> /tmp/root.cpio && /bin/cpio -idmu < /tmp/root.cpio", src_dir);
+        dprintf(1, "extract: %s\n", cmd);
+        int rc = system(cmd);
+        dprintf(1, "extract rc=%d\n", rc);
+        if (rc != 0 || access(MOUNT_DST "/init", X_OK) != 0) {
+            snprintf(g_ui.msg, sizeof g_ui.msg, "展开系统文件失败");
+            umount(MOUNT_DST);
+            return -1;
+        }
+    }
     set_step(3, 2, 100);
 
-    if (build_user() != 0) {
-        snprintf(g_ui.msg, sizeof g_ui.msg, "写用户配置失败");
-        umount(MOUNT_DST);
-        return -1;
-    }
-
-    /* ---- 5. optional components ---- */
+    /* ---- 4. components, catalogue, account ---- */
     set_step(4, 1, -1);
-    if (build_components() != 0) {
-        char log[700];
-        if (read_file("/tmp/comp.log", log, sizeof log) > 0 && log[0])
-            snprintf(g_ui.msg, sizeof g_ui.msg, "组件打包失败：%.160s", log);
-        else
-            snprintf(g_ui.msg, sizeof g_ui.msg, "组件打包失败（没有输出）");
-        umount(MOUNT_DST);
-        return -1;
+    {
+        char list[512];
+        component_list(list, sizeof list);
+        char cmd[4096];
+        snprintf(cmd, sizeof cmd,
+            "mkdir -p " MOUNT_DST "/repo/pkgs " MOUNT_DST "/var/lib/lyrapkg/installed "
+            MOUNT_DST "/usr/share/app " MOUNT_DST "/etc/lyra && "
+            "cp %s/repo/index " MOUNT_DST "/repo/index && "
+            "cp %s/repo/index " MOUNT_DST "/var/lib/lyrapkg/index && "
+            "cp %s/repo/pkgs/*.tar.gz " MOUNT_DST "/repo/pkgs/ 2>/dev/null; "
+            "for c in %s; do "
+            "  set -- %s/repo/pkgs/$c-*.tar.gz; [ -f \"$1\" ] || continue; "
+            "  tar xzf \"$1\" -C " MOUNT_DST " || exit 1; "
+            "  tar tzf \"$1\" > " MOUNT_DST "/var/lib/lyrapkg/installed/$c.files; "
+            "  : > " MOUNT_DST "/var/lib/lyrapkg/installed/$c; "
+            "  case $c in nano) e=/bin/nano; t=tui;; sqlite) e=/bin/sqlite3; t=tui;; "
+            "    lua) e=/bin/lua; t=cli;; tcc) e=/bin/tcc; t=cli;; dropbear) e=/bin/dropbear; t=cli;; "
+            "    *) e=; t=cli;; esac; "
+            "  [ -n \"$e\" ] && printf '%%s\\n%%s\\ntype=%%s\\n' \"$c\" \"$e\" \"$t\" "
+            "> " MOUNT_DST "/usr/share/app/$c.entry; "
+            "done; "
+            "printf 'lyra:%%s\\n' '%s' > " MOUNT_DST "/etc/lyra/shadow && "
+            "chmod 600 " MOUNT_DST "/etc/lyra/shadow && "
+            ": > " MOUNT_DST "/etc/lyra/root",
+            src_dir, src_dir, src_dir, list, src_dir, g_pw_hash);
+        if (system(cmd) != 0) {
+            snprintf(g_ui.msg, sizeof g_ui.msg, "安装组件或写入账户失败");
+            umount(MOUNT_DST);
+            return -1;
+        }
     }
     set_step(4, 2, 100);
 
@@ -1249,11 +1325,9 @@ static int install(const char *src_dir) {
             "menuentry \"Lyra " LYRA_VERSION "\" {\n"
             "    set gfxpayload=1024x768x32\n"
             "    linux /boot/vmlinuz console=ttyS0,115200 quiet loglevel=3"
-            " vt.global_cursor_default=0\n"
-            "    initrd /boot/initramfs.cpio.gz%s%s\n"
-            "}\n",
-            g_have_user ? " /boot/user.cpio.gz" : "",
-            g_have_comp ? " /boot/components.cpio.gz" : "");
+            " vt.global_cursor_default=0 lyra.root=auto\n"
+            "    initrd /boot/initramfs.cpio.gz\n"
+            "}\n");
     } else {
         const char *theme_cfg = have_theme ?
             "insmod all_video\n"
@@ -1274,12 +1348,10 @@ static int install(const char *src_dir) {
             "menuentry \"Lyra " LYRA_VERSION "\" {\n"
             "    set gfxpayload=1024x768x32\n"
             "    linux /boot/vmlinuz console=ttyS0,115200 quiet loglevel=3"
-            " vt.global_cursor_default=0\n"
-            "    initrd /boot/initramfs.cpio.gz%s%s\n"
+            " vt.global_cursor_default=0 lyra.root=auto\n"
+            "    initrd /boot/initramfs.cpio.gz\n"
             "}\n",
-            theme_cfg,
-            g_have_user ? " /boot/user.cpio.gz" : "",
-            g_have_comp ? " /boot/components.cpio.gz" : "");
+            theme_cfg);
     }
 
     snprintf(d, sizeof d, "%s/boot/grub/grub.cfg", MOUNT_DST);
@@ -1322,6 +1394,7 @@ static int install(const char *src_dir) {
         g_mok_queued = mok_install(EFI_SRC "/lyra.cer");
     }
     set_step(5, 2, 100);
+    dprintf(1, "lyra: install done\n");
     return 0;
 }
 
@@ -1332,16 +1405,21 @@ int installer_run(int kbd) {
     memset(&g_ui, 0, sizeof g_ui);
     g_efi = access("/sys/firmware/efi", F_OK) == 0;
     g_ui.page = 0;
+    g_pw_hash[0] = 0;
 
+#ifndef X11_UI
     if (kbd < 0) {
         snprintf(g_ui.msg, sizeof g_ui.msg, "找不到键盘设备，无法操作安装器");
-        g_ui.page = 5;
+        g_ui.page = 6;
         repaint();
         return -1;
     }
+#else
+    (void)kbd;
+#endif
     if (scan_disks() == 0) {
         snprintf(g_ui.msg, sizeof g_ui.msg, "没有找到可安装的磁盘");
-        g_ui.page = 5;
+        g_ui.page = 6;
         repaint();
         int v;
         while (wait_key(kbd, &v) != KEY_ESC) { }
@@ -1365,8 +1443,11 @@ int installer_run(int kbd) {
         if (g_ui.page == 0) {
             if (k == KEY_UP && press) g_ui.sel = (g_ui.sel + g_ndisks - 1) % g_ndisks;
             else if (k == KEY_DOWN && press) g_ui.sel = (g_ui.sel + 1) % g_ndisks;
-            else if (k == KEY_ENTER && press) g_ui.page = 1;
-            else if (k == KEY_ESC && press) {
+            else if (k == KEY_ENTER && press) {
+                if (g_disks[g_ui.sel].bytes < 512ULL * 1024 * 1024)
+                    continue;          /* the page already says why */
+                g_ui.page = 1;
+            } else if (k == KEY_ESC && press) {
                 if (cd_ok) umount(MOUNT_SRC);
                 return -1;
             }
@@ -1374,31 +1455,73 @@ int installer_run(int kbd) {
             if (k == KEY_UP && press) g_ui.mode = (g_ui.mode + 2) % 3;
             else if (k == KEY_DOWN && press) g_ui.mode = (g_ui.mode + 1) % 3;
             else if (k == KEY_ESC && press) g_ui.page = 0;
-            else if (k == KEY_ENTER && press) g_ui.page = 2;
+            else if (k == KEY_ENTER && press) {
+                g_ui.page = 2;
+                g_ui.pwlen = 0; g_ui.pw[0] = 0;
+                g_ui.pwfirst[0] = 0; g_ui.pwstage = 0; g_ui.msg[0] = 0;
+            }
         } else if (g_ui.page == 2) {
-            if (k == KEY_ESC && press) g_ui.page = 1;
+            if (k == KEY_ESC && press) {
+                g_ui.page = 1;
+                g_ui.msg[0] = 0;
+            } else if (k == KEY_BACKSPACE && press) {
+                if (g_ui.pwlen > 0) g_ui.pw[--g_ui.pwlen] = 0;
+            } else if (k == KEY_ENTER && press) {
+                if (g_ui.pwstage == 0) {
+                    if (g_ui.pwlen < 4) {
+                        snprintf(g_ui.msg, sizeof g_ui.msg, "太短了 · 至少 4 位");
+                        g_ui.pwlen = 0; g_ui.pw[0] = 0;
+                    } else {
+                        memcpy(g_ui.pwfirst, g_ui.pw, sizeof g_ui.pwfirst);
+                        g_ui.pwlen = 0; g_ui.pw[0] = 0;
+                        g_ui.pwstage = 1;
+                        snprintf(g_ui.msg, sizeof g_ui.msg, "再输入一次");
+                    }
+                } else if (strcmp(g_ui.pw, g_ui.pwfirst)) {
+                    g_ui.pwstage = 0;
+                    g_ui.pwlen = 0; g_ui.pw[0] = 0; g_ui.pwfirst[0] = 0;
+                    snprintf(g_ui.msg, sizeof g_ui.msg, "两次不一致 · 重新设置");
+                } else {
+                    char buf[64];
+                    snprintf(buf, sizeof buf, "lyra:%s", g_ui.pw);
+                    sha256_hex(buf, g_pw_hash);
+                    g_ui.msg[0] = 0;
+                    g_ui.page = 3;
+                }
+            } else if (press && g_char >= 32 && g_char < 127 &&
+                       g_ui.pwlen < (int)sizeof g_ui.pw - 1) {
+                g_ui.pw[g_ui.pwlen++] = (char)g_char;
+                g_ui.pw[g_ui.pwlen] = 0;
+            }
+        } else if (g_ui.page == 3) {
+            if (k == KEY_ESC && press) g_ui.page = 2;
             else if (k == KEY_ENTER && press) {
                 if (!cd_ok) {
                     snprintf(g_ui.msg, sizeof g_ui.msg,
                              "挂载不了光盘 /dev/sr0，安装文件读不到");
-                    g_ui.page = 5;
+                    g_ui.page = 6;
                     continue;
                 }
-                g_ui.page = 3;
+                if (!g_pw_hash[0]) {       /* belt and braces */
+                    snprintf(g_ui.msg, sizeof g_ui.msg, "密码没有设置");
+                    g_ui.page = 2;
+                    continue;
+                }
+                g_ui.page = 4;
                 memset(g_ui.state, 0, sizeof g_ui.state);
                 g_ui.pct = -1;
                 g_ui.msg[0] = 0;
                 repaint();
                 if (install(MOUNT_SRC) == 0) {
-                    g_ui.page = 4;
+                    g_ui.page = 5;
                 } else {
                     for (int i = 0; i < 6; i++)
                         if (g_ui.state[i] == 1) g_ui.state[i] = 3;
-                    g_ui.page = 5;
+                    g_ui.page = 6;
                 }
                 if (cd_ok) { umount(MOUNT_SRC); cd_ok = 0; }
             }
-        } else if (g_ui.page == 4) {
+        } else if (g_ui.page == 5) {
             if (k == KEY_ENTER && press) {
                 sync();
                 reboot(RB_AUTOBOOT);

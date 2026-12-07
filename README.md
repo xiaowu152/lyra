@@ -1,11 +1,11 @@
 # Lyra
 
-> **1.2** · 2026-12-06
+> **1.3** · 2026-12-07
 >
-> UEFI 能装到硬盘了——GPT、64 MB ESP、和光盘同一条签名链；桌面上多了文件管理器；
-> 安装器会把证书排进固件；桌面上多了程序屋——装完的程序不用再敲终端。
-> X11、自己写的窗口管理器、会动的 dock、密码登录、DHCP、AHCI / NVMe / USB 驱动
-> 都和 1.0 一样。没有 udev、没有无线、没有合成器，具体边界见
+> 装到硬盘的系统，根真的在硬盘上了：组件、密码、`/etc` 的改动都留得住。
+> Live 光盘不再问密码，直接进桌面；密码改在安装时设。组件目录和安装器
+> 也搬进了 X 窗口，不再抢屏。UEFI / GPT / 签名链、文件管理器、程序屋、
+> X11 桌面都和 1.2 一样。没有 udev、没有无线、没有合成器，具体边界见
 > [已知限制](#已知限制)。
 
 同一个系统，三个分支。脸是自己的——启动画面、4-bit 抗锯齿字库、终端手感，都是自绘的；
@@ -13,8 +13,8 @@
 
 | 分支 | 内核 | ISO | 定位 |
 |---|---|---|---|
-| `latest` | Linux **7.3.6**-arch1-1 · Arch 预编译 | 54 MB | 上游最新 + X11 桌面 |
-| `stable` | Linux **6.18.65**-1-lts · Arch 预编译 | 53 MB | LTS 长期支持 + X11 桌面 |
+| `latest` | Linux **7.3.6**-arch1-1 · Arch 预编译 | 60 MB | 上游最新 + X11 桌面 |
+| `stable` | Linux **6.18.65**-1-lts · Arch 预编译 | 59 MB | LTS 长期支持 + X11 桌面 |
 | `minimal` | Linux **6.18.63** · 自建 tinyconfig，SMP | **19 MB** | 没有 X，纯自绘桌面 |
 
 三个分支共用同一份 `src/`，差异全部收在 `variants/*.mk` 的几行变量里：
@@ -223,15 +223,16 @@ X 起不来的时候（没有 `vendor/x11`、或者服务器自己退了）这�
 
 ## 登录
 
-第一次启动没有密码文件，登录页会要求设置一个（至少 4 位，输两次）。之后
-每次开机都要输对才能进。密码存 `/etc/lyra/shadow`，一行 `lyra:<sha256>`，
-盐是用户名——不是完整的账户系统，只是把「开机」和「用系统」分开的那道门。
+**Live 光盘没有登录页。** 光盘上没有一个“这台机器”可以保护，设的密码也活不过
+断电，所以启动画面停一拍就直接进桌面，只写一行 `Live 会话 · 无需密码`。
 
-装到硬盘时，安装器把 `/etc/lyra/shadow` 单独打成一个 197 字节的
-`/boot/user.cpio.gz`，GRUB 的 `initrd` 行把它叠在系统 initramfs 后面。装完
-重启，问的还是刚才设的那个密码。
+**装到硬盘时才设密码。** 安装流程里有一页“设置登录密码”（至少 4 位，输两次），
+写进目标盘的 `/etc/lyra/shadow`，一行 `lyra:<sha256>`，盐是用户名——不是完整的
+账户系统，只是把「开机」和「用系统」分开的那道门。装完第一次开机输的就是它；
+之后每次开机都要输对。连续错三次等 3 秒再试。
 
-连续错三次等 3 秒再试。
+因为根在磁盘上，密码也就真的在磁盘上：关机、重启、换一块盘启动，都是同一个密码，
+不会每次重新问你“第一次密码”。
 
 ## 网络
 
@@ -270,8 +271,13 @@ QEMU 的用户态网络 5.9 秒拿到 `10.0.2.15/24`，网关 `10.0.2.2`，DNS `
 nano|8.2|282115|f63c5e37...|editors|nano text editor with syntax highlighting
 ```
 
-启动页按 **P** 打开组件目录：↑↓ 选，Enter 装，R 卸，U 刷新；终端里也可以用
-`lyrapkg list / install / remove`。目录页和命令行共用同一份索引、同一个下载器。
+启动页按 **P** 打开组件目录，X 桌面里点 dock 第二个图标（或从程序屋打开
+“组件目录”）得到的是同一个页面的窗口版：↑↓ 选，Enter 装，R 卸，U 刷新；
+终端里也可以用 `lyrapkg list / install / remove`。目录页和命令行共用同一份索引、
+同一个下载器。
+
+页面顶部会写清楚当前是哪一种根：`Live 会话 · 装的组件只在内存，重启就没了`，
+或者 `已安装到硬盘 · 装的组件重启后还在`。
 
 来源按顺序找三处：网卡起来之后的仓库（`/etc/lyrapkg.conf` 的 `LYRAPKG_URL`）、
 光盘上的 `/media/repo`、装到硬盘时带过去的 `/repo`。所以一张盘不联网也能装；
@@ -295,20 +301,16 @@ nano|8.2|282115|f63c5e37...|editors|nano text editor with syntax highlighting
 
 | 方式 | 面向 | 装什么 | 预计占用 |
 |---|---|---|---|
-| 典型安装 | 台式机 | 本体 + 全部五个组件 | 约 10 MB |
-| 便携安装 | 笔记本 | 本体 + nano / Lua / dropbear | 约 8 MB |
-| 袖珍安装 | 什么都不装 | 只有本体，目录页仍在 | 约 6 MB |
+| 典型安装 | 台式机 | 系统 + 全部五个组件 | 约 130 MB |
+| 便携安装 | 笔记本 | 系统 + nano / Lua / dropbear | 约 125 MB |
+| 袖珍安装 | 什么都不装 | 只有系统本体，目录页仍在 | 约 120 MB |
 
-组件不是"装进某个目录"了事：安装器把选中的包解成一个**第二个 initramfs**，
-和系统本体一起写进 `/boot/components.cpio.gz`，GRUB 用两个文件启动：
+组件不再打成一个 initramfs。安装器把选中的包直接解到目标盘的根上，和在运行中的
+系统里 `lyrapkg install` 的结果一模一样；同时把 `/media/repo` 复制到 `/repo`，
+装完不联网也能继续装。袖珍安装只复制仓库、不装包：页面在，东西不在，正好是
+"什么都不装"。
 
-```
-initrd /boot/initramfs.cpio.gz /boot/components.cpio.gz
-```
-
-内核会把两个 cpio 依次解到根上，于是装好的系统一开机就带着选中的组件——不需要
-udev、不需要 overlay、也不占额外的分区。袖珍安装同样写这个文件，里面只有
-`repo/index`：页面在，东西不在，正好是"什么都不装"。
+Live 会话里自己装过的组件也会一起带过去——模式自带的加上你点过的，取并集。
 
 ## 三个分支分别怎么来的
 
@@ -342,21 +344,20 @@ btrfs/xfs、绝大多数网卡驱动和文件系统。XZ 压缩，`CC_OPTIMIZE_F
 | | latest | stable | minimal |
 |---|---|---|---|
 | 内核（签过名） | 17.4 MB | 16.4 MB | 3.0 MB |
-| init（静态，含字库、开机页和安装器） | 5.0 MB | 5.0 MB | 2.7 MB |
+| init（静态，含字库、开机页、安装器与组件目录） | 5.0 MB | 5.0 MB | 2.7 MB |
 | 内核模块（NVMe、USB 存储、四种网卡） | 4.7 MB | 4.7 MB | – |
 | HTTPS 客户端（mbedTLS，静态） | – | – | 1.8 MB |
-| initramfs.cpio.gz（latest/stable 含 X11 层，解压 35 MB 压成 17 MB） | 22.8 MB | 22.8 MB | 3.2 MB |
+| initramfs.cpio.gz（含 X11 层和四个 X 客户端，解压约 63 MB） | 31.3 MB | 31.3 MB | 5.4 MB |
 | 组件仓库（5 个包 + 索引） | 1.7 MB | 1.7 MB | 1.7 MB |
 | 安装器要写的 GRUB 组件 | 177 KB | 177 KB | 177 KB |
 | GRUB 主题（位图 + 三号字体） | 0.4 MB | 0.4 MB | 0.4 MB |
 | UEFI 链（ESP：shim + GRUB + MokManager + 证书） | 4.5 MB | 4.5 MB | 4.5 MB |
-| **ISO** | **54 MB** | **53 MB** | **19 MB** |
+| **ISO** | **60 MB** | **59 MB** | **19 MB** |
 
-X11 层让 latest 从 24 MB 长到 43 MB，这是"能跑别的软件"的价钱：一个 X 服务器、
-一个终端、一套 glibc。模块再加 4.7 MB——NVMe、USB 存储和三种真实网卡，换的是
-"装到真机上有磁盘"。`minimal` 不带 X，19 MB——其中 4.5 MB 是 UEFI 那条链，系统
-本体仍然只有 8 MB；1.1 每个分支多了 1.4–1.6 MB，是 initramfs 里那份给安装器写 ESP
-用的签名链。
+X11 层加上四个 X 客户端（wm、文件管理器、组件目录、安装器）让 latest 的解压根
+从 24 MB 长到约 63 MB，这是"能跑别的软件、还能把它们放进窗口"的价钱；压缩后
+31 MB。模块再加 4.7 MB——NVMe、USB 存储和三种真实网卡，换的是"装到真机上有磁盘"。
+`minimal` 不带 X，19 MB——其中 4.5 MB 是 UEFI 那条链，系统本体仍然只有 8 MB。
 
 1.0 的 init 从 4.4 MB 涨到 5.0 MB：终端里多了一套 16×17 的中文字库（4441 字，
 0.6 MB），登录页多了 sha256，init 自己能写 X 配置、跑 DHCP。
@@ -518,16 +519,17 @@ qemu-system-x86_64 -cdrom lyra-minimal.iso -m 512 -vga std \
 
 ## 安装到硬盘
 
-ISO 里带图形安装器，启动页按 **I** 进入。不依赖 grub-install、不依赖包管理器，
-也不联网——所有东西都在盘上。
+ISO 里带图形安装器：X 桌面里按 **F4**，或者在 framebuffer 桌面按 **I**。不依赖
+grub-install、不依赖包管理器，也不联网——所有东西都在盘上。
 
 | 步骤 | 做什么 |
 |---|---|
-| 1 选择磁盘 | 扫 `/sys/block` 下的 `sd*`/`vd*`，显示容量，↑↓ 选择 |
+| 1 选择磁盘 | 扫 `/sys/block` 下的 `sd*`/`vd*`，显示容量，↑↓ 选择；小于 512 MB 的盘会拒绝 |
 | 2 安装方式 | 典型 / 便携 / 袖珍，↑↓ 切换，页面写明各自装什么 |
-| 3 确认 | 列出安装方式、分区方案（MBR · 单分区 ext2 · 1 MiB 对齐）、引导方式、预计占用 |
-| 4 安装 | 六步，各有状态点和进度条：写引导记录 → 建 ext2 → 拷内核 → 拷 initramfs → 装组件 → 写配置 |
-| 5 完成 | Enter 重启，或 Esc 继续用光盘系统 |
+| 3 设置密码 | 这台机器开机时用的密码，至少 4 位，输两次 |
+| 4 确认 | 列出磁盘、方式、分区方案、引导方式、密码状态、预计占用 |
+| 5 安装 | 六步：写引导记录 → 建 ext2 → 复制内核与 initramfs → 展开系统文件 → 安装组件与账户 → 写配置 |
+| 6 完成 | Enter 重启，或 Esc 继续用光盘系统 |
 
 写到盘上的东西：
 
@@ -535,7 +537,17 @@ ISO 里带图形安装器，启动页按 **I** 进入。不依赖 grub-install�
 |---|---|
 | LBA 0 | GRUB `boot.img`（前 446 字节）+ 自己拼的 MBR 分区表 |
 | LBA 1..346 | `core.img`，内嵌 `biosdisk/part_msdos/ext2/normal/linux/all_video/gfxterm/gfxmenu/png/font`，prefix 固定 `(hd0,msdos1)/boot/grub` |
-| LBA 2048.. | ext2 分区，装 `/boot/vmlinuz`、`/boot/initramfs.cpio.gz`、可选组件与用户 initramfs、`/boot/grub/themes/lyra/`、`/boot/grub/grub.cfg` |
+| LBA 2048.. | ext2 分区，**整棵系统树**：`/init`、`/bin`、`/usr`、`/etc`、`/lib`、`/var`、`/repo`，外加 `/boot/vmlinuz`、`/boot/initramfs.cpio.gz`、GRUB 主题与配置 |
+
+关键是最后一行：根不再是内存里的 initramfs。安装器把光盘上的
+`initramfs.cpio.gz` 展开到 ext2，写一个 `/etc/lyra/root` 标记；GRUB 的内核行
+多了 `lyra.root=auto`。开机时 initramfs 里的 init 只做引导：加载磁盘模块、
+按标记找到分区、`mount`、`switch_root`，然后把 PID 1 交给硬盘上的
+`/init --rooted`。从那一刻起 `/` 是 ext2，`lyrapkg install`、改 `/etc`、
+存文件，重启都还在。
+
+Live 光盘不传 `lyra.root=`，所以它永远不会去碰机器上的硬盘，也不会误入别人
+装好的系统。
 
 `core.img` 是构建时 `grub-mkimage` 生成的，模块全内嵌——装好的盘上没有
 `/boot/grub/i386-pc` 目录，只有一个配置文件，所以运行时不能再加载模块。
@@ -634,14 +646,33 @@ minimal lyra:/# head -c 15 /tmp/a
        下载 275 KB、校验、解包，退出目录后 `nano --version` 直接能用
 ```
 
-袖珍那次是唯一走网络的：它的第二个 initramfs 里只有 `repo/index`，没有包。
-便携/典型则把包也带上了，断网也能装。
+1.3 起袖珍安装也把 `/repo` 复制到磁盘，所以三种方式都能断网继续装；差别只是
+初始装不装包，不再是“有没有仓库”。
+
+1.3 的持久化实测：
+
+```
+装好的盘  lyrapkg remove nano -> sync -> 重启 -> ls /bin/nano
+          ls: /bin/nano: No such file or directory
+          lyrapkg install nano -> 重启 -> /bin/nano 存在
+
+Live     没有登录页，启动 3 秒进桌面；组件目录顶部写 "Live 会话"
+
+安装     BIOS 与 UEFI 各装一遍 2 GB 空盘，重启后都停在登录页，
+         输安装时设的密码进桌面
+```
 
 组件目录 `store.png`、装好之后的 `store-installed.png`、安装方式页 `install-mode.png`、
 便携安装后的硬盘系统 `install-portable-boot.png`。
 
+1.3 的截图在 `shots/1.3/`：Live 桌面（没有登录页）`01-live-desktop.png`、
+Live 里的组件目录窗口 `02-store-live.png`、安装器密码页 `03-install-password.png`、
+确认页 `04-install-confirm.png`、装好之后的登录页 `05-installed-login.png`、
+已安装系统里的组件目录 `06-installed-store.png`、首次启动的 MOK 菜单 `07-mok.png`、
+装好之后的桌面 `08-installed-desktop.png`。
+
 截图在 `shots/`：GRUB 菜单 `grub-theme.png`、开机 logo `boot.png`、缩小左滑的中途 `boot-handoff.png`、
-登录页（首次启动是「设置密码」）`login.png`、输入中的 `login-typed.png`、
+装好之后硬盘系统的登录页（密码是安装时设的）`login.png`、输入中的 `login-typed.png`、
 终端里的中文 `terminal-cjk.png`，
 framebuffer 桌面（`minimal` 登录后就是它，`latest`/`stable` 按 `F1` 退出 X 后回到它）
 `latest.png`、`stable.png`、`minimal.png`；X 桌面 `x11-desktop.png`，dock 上的
@@ -689,7 +720,8 @@ nano 在 Lyra 终端里 `03-nano.png`、F5 关动画 `04-anim-off.png`、X 桌�
 
 **系统**：
 
-- 从光盘跑时 initramfs 全在内存里，重启即还原；装到硬盘后才有持久化
+- 从光盘跑时 initramfs 全在内存里，组件目录装的东西重启即还原（页面顶部会写明
+  `Live 会话`）；装到硬盘后根在 ext2 上，组件、密码、`/etc` 的改动都持久化
 - 终端能显示 UTF-8 中文（GB2312 一级 3755 字 + 符号），生僻字是空白；
   没有输入法，中文只能看不能打
 - X 里的 `xterm` 只有 ASCII 点阵字体，中文会显示成乱码——中文只在 Lyra

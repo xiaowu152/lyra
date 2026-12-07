@@ -253,6 +253,82 @@ static void disk_setup(void) {
     usleep(150000);
 }
 
+/* ------------------------------------------------------------------ */
+/* installed systems: the initramfs is only the bootstrap              */
+/* ------------------------------------------------------------------ */
+/* An installed Lyra keeps its real root on the ext2 data partition.
+   GRUB passes lyra.root=auto; this stage loads the modules that can see
+   the disk, finds the partition carrying /etc/lyra/root, and hands PID 1
+   over to the copy of this same binary that lives there.  The live disc
+   never carries that parameter, so it never looks at a disk and can
+   never wander into somebody's installed system by accident. */
+
+static int cmdline_flag(const char *s) {
+    char b[2048];
+    read_file("/proc/cmdline", b, sizeof b);
+    return strstr(b, s) != NULL;
+}
+
+static int mount_root(const char *dev) {
+    if (mount(dev, "/sysroot", "ext4", MS_RDONLY, "") != 0) return 0;
+    int ok = access("/sysroot/etc/lyra/root", F_OK) == 0 &&
+             access("/sysroot/init", X_OK) == 0;
+    umount("/sysroot");
+    if (!ok) return 0;
+    return mount(dev, "/sysroot", "ext4", 0, "") == 0;
+}
+
+static int find_root(char *out, size_t n) {
+    static const char *const cand[] = {
+        "/dev/sda1", "/dev/sda2", "/dev/sda3", "/dev/sda4",
+        "/dev/sdb1", "/dev/sdb2", "/dev/sdb3", "/dev/sdb4",
+        "/dev/sdc1", "/dev/sdc2",
+        "/dev/vda1", "/dev/vda2", "/dev/vda3", "/dev/vda4",
+        "/dev/vdb1", "/dev/vdb2",
+        "/dev/nvme0n1p1", "/dev/nvme0n1p2", "/dev/nvme0n1p3",
+        "/dev/nvme1n1p1", "/dev/nvme1n1p2",
+        NULL
+    };
+    for (int i = 0; cand[i]; i++) {
+        if (access(cand[i], F_OK) != 0) continue;
+        if (mount_root(cand[i])) { snprintf(out, n, "%s", cand[i]); return 1; }
+    }
+    return 0;
+}
+
+static void boot_from_disk(void) {
+    mkdir("/sysroot", 0755);
+    load_list(STORAGE_MODS);
+    /* the Arch kernels carry ext2/ext3/ext4 as one module */
+    load_mod("/lib/crc16.ko");
+    load_mod("/lib/mbcache.ko");
+    load_mod("/lib/jbd2.ko");
+    load_mod("/lib/ext4.ko");
+    for (int i = 0; i < 30; i++) {
+        if (access("/dev/sda", F_OK) == 0 || access("/dev/vda", F_OK) == 0 ||
+            access("/dev/nvme0n1", F_OK) == 0) break;
+        usleep(80000);
+    }
+    char root[32];
+    if (!find_root(root, sizeof root)) {
+        dbg("lyra.root: no installed system found\n");
+        return;
+    }
+    dbg("lyra.root: %s\n", root);
+
+    /* switch_root frees the initramfs, so the kernel interfaces have to
+       move into the new root first; the disk init finds them mounted and
+       its own mount() calls just return EBUSY, which it ignores */
+    (void)!system("mount --move /proc /sysroot/proc 2>/dev/null; "
+                  "mount --move /sys /sysroot/sys 2>/dev/null; "
+                  "mount --move /dev /sysroot/dev 2>/dev/null");
+    char *av[] = { "busybox", "switch_root", "/sysroot", "/init",
+                   "--rooted", NULL };
+    execv("/bin/busybox", av);
+    /* only reached when switch_root itself refused */
+    dbg("switch_root failed: %d\n", errno);
+}
+
 static void write_text(const char *path, const char *body, int mode) {
     int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, mode);
     if (fd < 0) return;
@@ -629,7 +705,8 @@ static void handle_keys(int fd, Term *t, int *shift, int *ctrl, int *any, int ac
 }
 
 /* ------------------------------------------------------------------ */
-int main(void) {
+int main(int argc, char **argv) {
+    int rooted = argc > 1 && !strcmp(argv[1], "--rooted");
     setenv("TZ", "CST-8", 1);
     tzset();
     (void)!sethostname("lyra", 4);
@@ -649,6 +726,13 @@ int main(void) {
     }
 
     dbg("init start, mounting done\n");
+    /* lyra.root=auto only exists on an installed disk.  Hand the machine
+       to the root that lives there before drawing anything: the second
+       stage is this same binary, running from / on the data partition. */
+    if (!rooted && cmdline_flag("lyra.root="))
+        boot_from_disk();
+    if (rooted)
+        (void)!system("/bin/busybox rm -rf /tmp/* 2>/dev/null");
     if (fb_init(NULL) < 0) {
         dbg("fb_init failed, falling back to console shell\n");
         /* no framebuffer: fall back to a plain console shell */
@@ -677,8 +761,9 @@ int main(void) {
         (void)mount("/dev/sr0", "/media", "iso9660", MS_RDONLY, "block=2048");
     /* seed the catalogue from the disc so the page opens without waiting on
        a network timeout; lyrapkg will refresh it from the network on demand */
-    (void)!system("mkdir -p /var/lib/lyrapkg && cp /media/repo/index "
-                  "/var/lib/lyrapkg/index 2>/dev/null");
+    (void)!system("mkdir -p /var/lib/lyrapkg && "
+                  "{ cp /media/repo/index /var/lib/lyrapkg/index 2>/dev/null || "
+                  "  cp /repo/index /var/lib/lyrapkg/index 2>/dev/null; }");
     dbg("info: %s / %s\n", S.kver, S.disp);
 
     input_setup();
@@ -705,7 +790,11 @@ int main(void) {
     }
 
     /* logo, the shrink to the left, the login page; returns on Enter */
-    BootInfo bi = { VARIANT_BRANCH, kver_short() };
+    /* Live means two things at once: no password has been set, and the
+       boot did not come through lyra.root.  An installed system always has
+       the shadow file, so this cannot accidentally skip its login. */
+    int live = !rooted && access("/etc/lyra/shadow", F_OK) != 0;
+    BootInfo bi = { VARIANT_BRANCH, kver_short(), live };
     dbg("logo is up, handing over to the login page\n");
     boot_intro(kbd, mouse, &bi);
     dbg("login done\n");

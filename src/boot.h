@@ -4,6 +4,7 @@
 typedef struct {
     const char *branch;
     const char *kver;
+    int live;               /* booted from the disc: no account, no login */
 } BootInfo;
 
 /* The logo, drawn as early as the framebuffer allows - before the hardware

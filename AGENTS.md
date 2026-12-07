@@ -10,9 +10,14 @@ Lyra 是一个自己画界面的小发行版。PID 1、登录页、桌面、窗�
 安装器、组件目录、字体渲染，全是 `src/` 和 `wm/` 里的 C 代码；内核、BusyBox、
 Xorg、GRUB 是别人的二进制。三个分支共用同一份源码，差异只在 `variants/*.mk`。
 
-- `latest` — Arch 7.3.6 内核 + X11，约 53 MB
-- `stable` — Arch 6.18 LTS + X11，约 52 MB
+- `latest` — Arch 7.3.6 内核 + X11，约 60 MB
+- `stable` — Arch 6.18 LTS + X11，约 59 MB
 - `minimal` — 自建 6.18 tinyconfig，无 X，约 19 MB
+
+**Live 与安装版的区别是根在哪。** Live 的 `/` 是 initramfs（内存），没有登录页；
+安装版把整棵系统树解到 ext2，GRUB 传 `lyra.root=auto`，init 只做
+挂载 + `switch_root`，真正的 PID 1 是硬盘上的 `/init --rooted`。任何“装完就丢”
+的 bug，先问一句：这个写入落在哪个根上。
 
 `docs/archive/weios-lweios/` 是改名前的记录：2026-11-09 从零写「weios」，中间叫过
 Lweios / LOS，11-26 才定名 Lyra。那一段只作历史参考，里面的目标和约束不作数，
@@ -45,6 +50,7 @@ Lweios / LOS，11-26 才定名 Lyra。那一段只作历史参考，里面的目
 ```sh
 VARIANT=latest tools/build.sh      # -> lyra-latest.iso（stable / minimal 同理）
 make -s VARIANT=latest wm fm       # 只重编 WM 和文件管理器
+make -s VARIANT=latest xapps       # 只重编 X 版组件目录与安装器
 ```
 
 - 编译产物在 `build/$VARIANT/`，ISO 在仓库根目录，`dist/` 才是发布件（已 gitignore）。
@@ -52,8 +58,10 @@ make -s VARIANT=latest wm fm       # 只重编 WM 和文件管理器
   `import -window root` 截图。wm/fm 是普通 X 客户端。
 - 整机验证用 QEMU：`tools/shot.sh` 起 BIOS 盘；UEFI 用 OVMF pflash
   （`/usr/share/OVMF/OVMF_CODE_4M.fd` + 自己的 VARS 副本），Secure Boot 用 `.ms.fd` 变量。
-- 装盘自动化脚本目前在 `/tmp`（test-uefi-install2.py 一类），没进仓库；
-  要复用就照它的节奏：等 "login page" → 输密码 → `F4` 进安装器 → 回车三次。
+- 装盘自动化脚本目前在 `/tmp`（test-uefi-install2.py 一类），没进仓库。
+  1.3 起 Live 不再有登录页：等 `desktop revealed` → `F4` 进 X 安装器 →
+  回车（选盘）→ 回车（方式）→ 输两次密码 → 回车（确认）→ 回车（开始）。
+  串口里出现 `lyra: install done` 就是写完了。
 - 关闭 QEMU 用 `-monitor` 的 `quit`，别 SIGTERM：OVMF 的变量写入是
   fault-tolerant 事务，硬杀会让下一次启动看到回滚状态，白白怀疑代码。
 
@@ -64,7 +72,10 @@ make -s VARIANT=latest wm fm       # 只重编 WM 和文件管理器
 | `src/init.c` | PID 1：挂载、模块、DHCP、登录后进 X、framebuffer 桌面、终端 |
 | `src/boot.c` | 开机 logo、缩小左滑转场、登录页与密码 |
 | `src/installer.c` | 安装器：GPT/FAT32/ESP/ext2/grub.cfg/MOK 排队 |
-| `src/store.c` | 组件目录（P 键） |
+| `src/store.c` | 组件目录；X 版由 `wm/lyra-store.c` 包一层 |
+| `src/xui.c` | 把 g_fb 指到 XImage、把 X 按键翻成 KEY_*；store/installer 共用 |
+| `wm/lyra-store.c` | `lyra-store`，组件目录的 X 窗口 |
+| `wm/lyra-install.c` | `lyra-install`，安装器的 X 窗口 |
 | `src/term.c` | ANSI 子集终端；只支持单色前景 |
 | `src/fb.c` `font.c` `icons.c` | 画布、4-bit 抗锯齿字库、图标 |
 | `wm/lyra-wm.c` | 窗口管理器；唯一动态链接 libX11 的二进制 |
@@ -80,6 +91,9 @@ make -s VARIANT=latest wm fm       # 只重编 WM 和文件管理器
   否则显示为空白。窗口标题就踩过这个坑。
 - `draw_text(x, y)` 的 `y` 不是顶边，是基线附近；排版后必须截图核对，不要靠算。
 - 圆角、间距、dock 尺寸都有常量，改之前先看同文件里相邻元素怎么摆。
+- **XMapWindow 之后不能立刻 XSetInputFocus**：窗口还没 viewable，请求返回
+  BadMatch（被 `on_xerror` 吞掉），标题栏是亮的但键盘没焦点。先 `XSync`。
+  症状：新开的窗口收不到任何键，点一下鼠标才正常。
 
 ## 6. Secure Boot 的事实（别重新发明）
 

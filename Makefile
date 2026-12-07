@@ -32,7 +32,8 @@ SRC     := src/init.c src/boot.c src/installer.c src/store.c src/term.c src/keym
            src/appgrid.c src/appgrid_fb.c src/fb.c src/mouse.c src/icons.c src/font.c src/sha256.c \
            src/xorgconf.c $(FONT_SRC) src/font_cjk.c src/icons_data.c
 HDR     := src/types.h src/fb.h src/font.h src/term.h src/icons.h src/boot.h src/keymap.h \
-           src/mouse.h src/sha256.h src/xorgconf.h src/font_cjk.h src/appgrid.h
+           src/mouse.h src/sha256.h src/xorgconf.h src/font_cjk.h src/appgrid.h \
+           src/xui.h
 
 # Each branch gets its own build directory, so switching VARIANT can never
 # reuse a binary compiled with the other font atlas.
@@ -40,7 +41,7 @@ BUILD := build/$(VARIANT)
 
 all: $(BUILD)/init
 
-$(BUILD)/init: $(SRC) $(HDR) variants/$(VARIANT).mk
+$(BUILD)/init: $(SRC) $(HDR) variants/$(VARIANT).mk VERSION
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -o $@ $(SRC) -lutil
 
@@ -83,6 +84,31 @@ $(BUILD)/lyra-term: $(TERM_SRC) $(HDR)
 fm: $(BUILD)/lyra-fm
 
 term: $(BUILD)/lyra-term
+
+# The catalogue and the installer are full-screen pages in init.  These
+# two targets compile the same files a second time with an X window
+# instead of the framebuffer, so the installed desktop can open them
+# without giving up the screen (or the session).
+XAPP_SRC := src/xui.c src/fb.c src/font.c src/icons.c src/icons_data.c src/font_data.c \
+            src/font_cjk.c
+
+$(BUILD)/lyra-store: wm/lyra-store.c src/store.c $(XAPP_SRC) $(HDR) VERSION
+	@mkdir -p $(BUILD)
+	$(CC) -O2 -Wall -Wextra -Wno-unused-parameter -Isrc -DX11_UI \
+		-DVARIANT_BRANCH='"$(VARIANT_BRANCH)"' -DLYRA_VERSION='"$(VERSION)"' \
+		-o $@ wm/lyra-store.c src/store.c $(XAPP_SRC) -lX11 -lXext -lm
+	strip $@
+
+$(BUILD)/lyra-install: wm/lyra-install.c src/installer.c src/keymap.c src/sha256.c \
+                       $(XAPP_SRC) $(HDR) VERSION
+	@mkdir -p $(BUILD)
+	$(CC) -O2 -Wall -Wextra -Wno-unused-parameter -Isrc -DX11_UI \
+		-DVARIANT_BRANCH='"$(VARIANT_BRANCH)"' -DLYRA_VERSION='"$(VERSION)"' \
+		-o $@ wm/lyra-install.c src/installer.c src/keymap.c src/sha256.c \
+		$(XAPP_SRC) -lX11 -lXext -lm
+	strip $@
+
+xapps: $(BUILD)/lyra-store $(BUILD)/lyra-install
 
 iso: $(BUILD)/init $(BUILD)/https
 	@VARIANT=$(VARIANT) bash tools/build.sh

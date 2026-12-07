@@ -23,6 +23,13 @@
 #include <sys/stat.h>
 #include <linux/input.h>
 
+#ifdef X11_UI
+#include "xui.h"
+#define ui_flush() xui_flush()
+#else
+#define ui_flush() fb_flush()
+#endif
+
 #ifdef FONT_LEAN
 #define HEADF (&g_font_body)
 #else
@@ -149,6 +156,19 @@ static void dots(int x, int y) {
     fill_round(x + 36, y, 11, 11, 6, rgb(96, 190, 108));
 }
 
+/* A live session is honest about itself: the root is RAM, so anything
+   installed here lasts until the power goes off.  On an installed system
+   the same page writes to ext2 and says so. */
+static int on_disk(void) {
+    FILE *f = fopen("/proc/cmdline", "r");
+    if (!f) return 0;
+    char b[1024];
+    int hit = 0;
+    if (fgets(b, sizeof b, f)) hit = strstr(b, "lyra.root=") != NULL;
+    fclose(f);
+    return hit;
+}
+
 static void draw_page(void) {
     fb_clear(C_BG);
     dots(24, 19);
@@ -156,6 +176,12 @@ static void draw_page(void) {
     draw_text(72, 64, "按需安装", C_TEXT, HEADF);
     draw_text(72, 112, "系统本体不包括这些程序 · 选中后从仓库下载，随时可以删掉",
               C_DIM, &g_font_body);
+    if (on_disk())
+        draw_text(72, 138, "已安装到硬盘 · 装的组件重启后还在",
+                  C_GREEN, &g_font_body);
+    else
+        draw_text(72, 138, "Live 会话 · 装的组件只在内存，重启就没了",
+                  C_AMBER, &g_font_body);
 
     int cx = 72, cy = 164, cw = g_fb.w - 144, ch = g_fb.h - 164 - 84;
     card(cx, cy, cw, ch, 16);
@@ -205,11 +231,15 @@ static void draw_page(void) {
         draw_text(cx + 28, cy + ch - 34, "↑ ↓ 选择    Enter 安装    R 移除    U 刷新    Esc 返回",
                   C_DIM, &g_font_body);
     }
-    fb_flush();
+    ui_flush();
 }
 
 /* ------------------------------------------------------------------ */
 static int wait_key(int fd, int *val) {
+#ifdef X11_UI
+    (void)fd;
+    return xui_wait_key(val);
+#else
     struct input_event ev;
     for (;;) {
         ssize_t n = read(fd, &ev, sizeof ev);
@@ -219,6 +249,7 @@ static int wait_key(int fd, int *val) {
         }
         usleep(6000);
     }
+#endif
 }
 
 /* run lyrapkg, echo its last line back into the page while it works */
@@ -248,7 +279,7 @@ static int run_pkg(const char *verb, int idx) {
             fill_circle(bx + i * 18, g_fb.h - 96, on ? 4 : 3,
                         on ? C_ACCENT : C_LINE);
         }
-        fb_flush();
+        ui_flush();
         spin++;
         if (strstr(line, "已安装") || strstr(line, "已移除")) ok = 1;
     }
@@ -261,7 +292,11 @@ static int run_pkg(const char *verb, int idx) {
 
 /* ------------------------------------------------------------------ */
 int store_run(int kbd) {
+#ifndef X11_UI
     if (kbd < 0) return -1;
+#else
+    (void)kbd;
+#endif
 
     sel = top = 0;
     status[0] = 0;

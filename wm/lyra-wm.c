@@ -26,6 +26,7 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <signal.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <math.h>
 
@@ -684,6 +685,7 @@ static void restore(Win *w) {
     frame_geom(w, tx, ty, 24, 24, 0);
     XMapWindow(dpy, w->frame);
     XRaiseWindow(dpy, w->frame);
+    XSync(dpy, False);
     focus(w);
     tween_rect(w, tx, ty, 24, 24,
                w->x, w->y, w->w + 2 * BORDER, w->h + TITLE_H + 2 * BORDER, 200, 0);
@@ -787,6 +789,10 @@ static Win *manage(Window c, int x, int y, int w, int h) {
         resize(n, w, h);
     }
 
+    /* XMapWindow is a request: focusing before the server has made the
+       window viewable fails with BadMatch, and the new window then never
+       sees a key.  Sync first, then hand it the keyboard. */
+    XSync(dpy, False);
     XSetInputFocus(dpy, c, RevertToPointerRoot, CurrentTime);
     focused = c;
 
@@ -896,12 +902,12 @@ static void dock_click(int x, int y) {
 
     static char *term[] = { "/usr/bin/xterm", "-geometry", "84x24+140+120",
                             "-bg", "#0b1220", "-fg", "#e8edf7", "-fn", "fixed", NULL };
-    static char *eyes[] = { "/usr/bin/xeyes", "-geometry", "300x200+180+160", NULL };
+    static char *store[] = { "/usr/bin/lyra-store", NULL };
     static char *fm[]   = { "/usr/bin/lyra-fm", NULL };
 
     switch (hit) {
     case 0: grid_open(); g_from.valid = 0; break;
-    case 1: spawn(eyes); break;
+    case 1: spawn(store); break;
     case 2: spawn(term); break;
     case 3: spawn(fm);   break;
     case 5: restore_last(); g_from.valid = 0; break;  /* last slot is the way back */
@@ -918,6 +924,13 @@ static int on_xerror(Display *d, XErrorEvent *e) {
     if (e->error_code != BadWindow && e->error_code != BadMatch)
         fprintf(stderr, "lyra-wm: X error %d\n", e->error_code);
     return 0;
+}
+
+static volatile sig_atomic_t child_pending;
+
+static void child_signal(int sig) {
+    (void)sig;
+    child_pending = 1;
 }
 
 static void toggle_anim(void) {
@@ -1123,10 +1136,27 @@ static void handle(XEvent *ev) {
             XCloseDisplay(dpy);
             exit(0);
         } else if (k == XKeysymToKeycode(dpy, XK_F4)) {
-            int f = open("/tmp/wm.install", O_WRONLY | O_CREAT | O_TRUNC, 0644);
-            if (f >= 0) close(f);
-            XCloseDisplay(dpy);
-            exit(0);
+            /* The installer is an X client now.  It only makes sense when
+               the disc is in the drive: an installed system that pressed
+               F4 should be told that, not dropped into a wizard that cannot
+               find /media/boot/vmlinuz. */
+            int have_inst = access("/usr/bin/lyra-install", X_OK) == 0;
+            int have_cd = access("/media/boot/vmlinuz", F_OK) == 0;
+            if (have_inst && have_cd) {
+                static char *inst[] = { "/usr/bin/lyra-install", NULL };
+                spawn(inst);
+            } else if (!have_inst) {
+                int f = open("/tmp/wm.install", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+                if (f >= 0) close(f);
+                XCloseDisplay(dpy);
+                exit(0);
+            } else {
+                snprintf(toast, sizeof toast, "没有安装光盘");
+                toast_live = 1;
+                toast_t0 = now_ms();
+                draw_base();
+                publish();
+            }
         }
         break;
     }
@@ -1180,16 +1210,21 @@ int main(void) {
        desktop up again.  A session has to have a way out. */
     XGrabKey(dpy, XKeysymToKeycode(dpy, XK_F1), AnyModifier, root,
              True, GrabModeAsync, GrabModeAsync);
-    /* F4 leaves the session and asks init for the installer: a live disc
-       whose install button is three keystrokes away on another screen may
-       as well not have one. */
+    /* F4 opens the installer as another window.  If this branch has no
+       lyra-install, F4 still ends the session and asks init for the
+       framebuffer one; a live disc without an install button may as well
+       not have one. */
     XGrabKey(dpy, XKeysymToKeycode(dpy, XK_F4), AnyModifier, root,
              True, GrabModeAsync, GrabModeAsync);
     cur = XCreateFontCursor(dpy, XC_left_ptr);
     XDefineCursor(dpy, root, cur);
 
     trace = getenv("LYRA_WM_TRACE") != NULL;
-    signal(SIGCHLD, SIG_IGN);
+    /* Reap children in the loop instead of SIG_IGN: an ignored SIGCHLD is
+       inherited across exec, and it makes system()/popen() in every child
+       (the installer's cpio, the store's lyrapkg) return -1 even though
+       the command ran. */
+    signal(SIGCHLD, child_signal);
 
     canvas_alloc(&base, sw, sh);
     canvas_alloc(&comp, sw, sh);
@@ -1227,6 +1262,10 @@ int main(void) {
        blocks in XNextEvent and costs nothing. */
     long long tick = now_ms();
     for (;;) {
+        if (child_pending) {
+            child_pending = 0;
+            while (waitpid(-1, NULL, WNOHANG) > 0) { }
+        }
         if (!XPending(dpy)) {
             if (!anim_active()) {
                 if ((int)(time(NULL) / 60) != last_minute) {
