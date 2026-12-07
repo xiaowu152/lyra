@@ -41,7 +41,7 @@ HTTPS 客户端，加上下面这套组件机制。19 MB 的 ISO 里系统本体
 
 ## 开机这几秒
 
-按下电源之后，先看到的是一个安静的菜单：mark、`Lyra 1.2`、一个条目，
+按下电源之后，先看到的是一个安静的菜单：mark、`Lyra 1.3`、一个条目，
 两秒后自己进系统。再往后屏幕上不该出现任何一行字：
 
 | 阶段 | 时间 | 屏幕上 |
@@ -61,7 +61,7 @@ HTTPS 客户端，加上下面这套组件机制。19 MB 的 ISO 里系统本体
 宽仍然像一页纸，而不是马赛克。动画 30 fps，最后 40% 才开始淡出——先变小，
 再消失，不是直接透明掉。
 
-GRUB 也换上了同一套视觉：深色渐变、居中的 mark、一行 `Lyra 1.2 (latest)`，
+GRUB 也换上了同一套视觉：深色渐变、居中的 mark、一行 `Lyra 1.3 (latest)`，
 和开机 logo 是同一个图形。主题在 `boot/grub/themes/lyra`，由
 `tools/gen-grub-theme.py` 生成位图，字体在构建时用 `grub-mkfont` 现切，
 所以每个分支显示的内核版本都是自己的。装到硬盘时安装器会把目录一起复制过去，
@@ -474,14 +474,14 @@ QEMU 里试：
 
 ```bash
 # UEFI，Secure Boot 关（最快）
-qemu-system-x86_64 -cdrom lyra-1.2-latest.iso -m 512 \
+qemu-system-x86_64 -cdrom lyra-1.3-latest.iso -m 512 \
   -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
   -drive if=pflash,format=raw,file=/tmp/OVMF_VARS.fd \
   -device VGA,edid=on,xres=1024,yres=768
 
 # Secure Boot 开：OVMF 的 ms 变量里预置了微软密钥
 cp /usr/share/OVMF/OVMF_VARS_4M.ms.fd /tmp/vars.fd
-qemu-system-x86_64 -cdrom lyra-1.2-latest.iso -m 512 -machine q35,smm=on \
+qemu-system-x86_64 -cdrom lyra-1.3-latest.iso -m 512 -machine q35,smm=on \
   -global driver=cfi.pflash01,property=secure,value=on \
   -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.secboot.fd \
   -drive if=pflash,format=raw,file=/tmp/vars.fd \
@@ -589,7 +589,7 @@ lyra:/# ip -4 addr show eth0
 
 ```
 lyra:/# cat /etc/welcome.txt
-欢迎使用 Lyra 1.2。
+欢迎使用 Lyra 1.3。
 
 这个终端现在能显示中文：GB2312 一级字库，16×17 点阵，一个汉字占两格。
 ```
