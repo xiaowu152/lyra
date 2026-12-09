@@ -81,7 +81,7 @@ make -s VARIANT=latest xapps       # 只重编 X 版组件目录与安装器
 | `wm/lyra-install.c` | `lyra-install`，安装器的 X 窗口 |
 | `src/term.c` | ANSI 子集终端；只支持单色前景 |
 | `src/fb.c` `font.c` `icons.c` | 画布、4-bit 抗锯齿字库、图标 |
-| `wm/lyra-wm.c` | 窗口管理器；桌面图标、自绘眼睛、dock、标题栏；唯一动态链接 libX11 的二进制 |
+| `wm/lyra-wm.c` | 窗口管理器；桌面图标、小组件（眼睛）、dock、标题栏；唯一动态链接 libX11 的二进制 |
 | `wm/lyra-fm.c` | 文件管理器；位置栏（主目录/桌面/根/仓库/光盘），接受 argv 路径 |
 | `variants/*.mk` | 分支变量：内核、字体档、是否带 X11、ISO 名 |
 
@@ -97,7 +97,12 @@ make -s VARIANT=latest xapps       # 只重编 X 版组件目录与安装器
 - **桌面图标画在 base 里，不要做成窗口**：窗口会被 dock/其他窗口盖住逻辑反过来，
   还要处理焦点。画在壁纸上，X 的窗口栈天然把图标放在最下面。
 - **不要用 xeyes 当桌面小组件**：它的窗口背景写死黑色，放在深色桌面上是补丁；
-  眼睛是 WM 自己画的（`eyes_draw`），瞳孔用 `XQueryPointer` 跟指针。
+  眼睛是 WM 自己画的（`eyes_draw_at`），瞳孔用 `XQueryPointer` 跟指针。
+- **小组件是 `widgets[]` 表里的一行，画在壁纸上，不是窗口**。位置和开关存在
+  `/root/.config/lyra/widgets.conf`（`id on x y`）；加组件 = 加一行 +
+  `widget_draw()` 里一个分支，面板/拖动/持久化不用动。
+- **`g_font_brand` 只有拉丁字形**。任何中文标题都得用 `g_font_head` 或
+  `g_font_body`，否则整行空白——这个坑踩过两次（窗口标题、小组件面板标题）。
 - **XMapWindow 之后不能立刻 XSetInputFocus**：窗口还没 viewable，请求返回
   BadMatch（被 `on_xerror` 吞掉），标题栏是亮的但键盘没焦点。先 `XSync`。
   症状：新开的窗口收不到任何键，点一下鼠标才正常。

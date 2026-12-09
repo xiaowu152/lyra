@@ -1,4 +1,4 @@
-# Lyra 1.4 — GRUB theme
+# Lyra 1.4.1 — GRUB theme
 #
 # Same palette as src/boot.c: #080a12 to #111626, accent #589cf0.  The mark
 # is the rounded tile with an L cut into it, so GRUB, the boot logo and the
