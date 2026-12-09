@@ -34,6 +34,18 @@ make -s VARIANT="$VARIANT" "build/$VARIANT/init"
 rm -rf rootfs iso
 mkdir -p rootfs/{bin,dev,proc,sys,tmp,root,etc,lib}
 cp "build/$VARIANT/init" rootfs/init
+# a home that looks like a home: the desktop scans /root/Desktop, and the
+# file manager's 主目录 place expects the usual folders to exist
+mkdir -p rootfs/root/Desktop rootfs/root/Documents rootfs/root/Downloads \
+         rootfs/root/Pictures rootfs/root/Music rootfs/root/Videos
+cat > rootfs/root/Desktop/欢迎.txt <<'EOS'
+这是 Lyra 的桌面。
+
+左边的图标是主目录、桌面和文件系统；插着光盘时还会多一个“光盘”。
+双击文件夹会用文件管理器打开它，双击文件会打开文件所在的目录。
+
+把自己的文件放进 /root/Desktop，它们就会出现在桌面上。
+EOS
 strip --strip-all rootfs/init 2>/dev/null || true
 cp vendor/busybox rootfs/bin/busybox
 [ -f "build/$VARIANT/https" ] && cp "build/$VARIANT/https" rootfs/bin/https

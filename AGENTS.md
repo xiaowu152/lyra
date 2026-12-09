@@ -81,8 +81,8 @@ make -s VARIANT=latest xapps       # 只重编 X 版组件目录与安装器
 | `wm/lyra-install.c` | `lyra-install`，安装器的 X 窗口 |
 | `src/term.c` | ANSI 子集终端；只支持单色前景 |
 | `src/fb.c` `font.c` `icons.c` | 画布、4-bit 抗锯齿字库、图标 |
-| `wm/lyra-wm.c` | 窗口管理器；唯一动态链接 libX11 的二进制 |
-| `wm/lyra-fm.c` | 文件管理器；同样自绘，g_fb 指向 XImage |
+| `wm/lyra-wm.c` | 窗口管理器；桌面图标、自绘眼睛、dock、标题栏；唯一动态链接 libX11 的二进制 |
+| `wm/lyra-fm.c` | 文件管理器；位置栏（主目录/桌面/根/仓库/光盘），接受 argv 路径 |
 | `variants/*.mk` | 分支变量：内核、字体档、是否带 X11、ISO 名 |
 
 ## 5. 设计语言（别自作主张）
@@ -94,6 +94,10 @@ make -s VARIANT=latest xapps       # 只重编 X 版组件目录与安装器
   否则显示为空白。窗口标题就踩过这个坑。
 - `draw_text(x, y)` 的 `y` 不是顶边，是基线附近；排版后必须截图核对，不要靠算。
 - 圆角、间距、dock 尺寸都有常量，改之前先看同文件里相邻元素怎么摆。
+- **桌面图标画在 base 里，不要做成窗口**：窗口会被 dock/其他窗口盖住逻辑反过来，
+  还要处理焦点。画在壁纸上，X 的窗口栈天然把图标放在最下面。
+- **不要用 xeyes 当桌面小组件**：它的窗口背景写死黑色，放在深色桌面上是补丁；
+  眼睛是 WM 自己画的（`eyes_draw`），瞳孔用 `XQueryPointer` 跟指针。
 - **XMapWindow 之后不能立刻 XSetInputFocus**：窗口还没 viewable，请求返回
   BadMatch（被 `on_xerror` 吞掉），标题栏是亮的但键盘没焦点。先 `XSync`。
   症状：新开的窗口收不到任何键，点一下鼠标才正常。

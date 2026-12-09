@@ -34,6 +34,7 @@
 #define ROW_H   30
 #define TOP_H   58
 #define BOT_H   34
+#define SIDE_W  176
 
 typedef struct {
     char name[256];
@@ -48,7 +49,7 @@ static Window win;
 static GC gc;
 static XImage *img;
 static u32 *pxbuf;
-static int ww = 760, wh = 520;
+static int ww = 840, wh = 560;
 
 static Ent ent[MAX_ENT];
 static int nent, sel, top;
@@ -60,6 +61,15 @@ static int preview;                 /* showing the preview overlay */
 static char *prev_text;
 static char prev_name[256];
 static int prev_lines;
+
+/* the places column: the same doors every file manager has, plus the
+   disc when one is in the drive */
+typedef struct { const char *label; char path[512]; int kind; } Place;
+static Place place[8];
+static int nplace, side_sel = -1, side_focus;
+static char start_sel[256];
+
+static void load_dir(void);
 
 static const u32 C_BG     = 0x0f1420;
 static const u32 C_BAR    = 0x151c2c;
@@ -117,6 +127,40 @@ static void human(long long n, char *out, int len) {
     else if (n < 1024LL * 1024) snprintf(out, len, "%.0f KB", n / 1024.0);
     else if (n < 1024LL * 1024 * 1024) snprintf(out, len, "%.1f MB", n / 1048576.0);
     else snprintf(out, len, "%.2f GB", n / 1073741824.0);
+}
+
+static void places_scan(void) {
+    nplace = 0;
+    place[nplace].label = "主目录"; place[nplace].kind = 0;
+    snprintf(place[nplace++].path, 512, "/root");
+    place[nplace].label = "桌面"; place[nplace].kind = 0;
+    snprintf(place[nplace++].path, 512, "/root/Desktop");
+    place[nplace].label = "文件系统"; place[nplace].kind = 0;
+    snprintf(place[nplace++].path, 512, "/");
+    if (access("/repo", F_OK) == 0) {
+        place[nplace].label = "组件仓库"; place[nplace].kind = 0;
+        snprintf(place[nplace++].path, 512, "/repo");
+    } else if (access("/media/repo", F_OK) == 0) {
+        place[nplace].label = "组件仓库"; place[nplace].kind = 0;
+        snprintf(place[nplace++].path, 512, "/media/repo");
+    }
+    if (access("/media/boot", F_OK) == 0) {
+        place[nplace].label = "光盘"; place[nplace].kind = 1;
+        snprintf(place[nplace++].path, 512, "/media");
+    }
+}
+
+static void side_sync(void) {
+    side_sel = -1;
+    for (int i = 0; i < nplace; i++)
+        if (!strcmp(cwd, place[i].path)) { side_sel = i; break; }
+}
+
+static void go(const char *path) {
+    snprintf(cwd, sizeof cwd, "%s", path);
+    sel = top = 0;
+    status[0] = 0;
+    load_dir();
 }
 
 static int cmp_ent(const void *a, const void *b) {
@@ -199,14 +243,14 @@ static void draw(void) {
         if (idx >= nent) break;
         int y = TOP_H + i * ROW_H;
         if (idx == sel) {
-            fill_round(8, y + 2, ww - 16, ROW_H - 4, 8, C_SEL);
-            fill_round(8, y + 7, 3, ROW_H - 14, 2, C_ACCENT);
+            fill_round(SIDE_W + 8, y + 2, ww - SIDE_W - 16, ROW_H - 4, 8, C_SEL);
+            fill_round(SIDE_W + 8, y + 7, 3, ROW_H - 14, 2, C_ACCENT);
         }
         u32 tc = ent[idx].name[0] == '.' ? C_DIM : C_TEXT;
         if (ent[idx].dir) {
-            icon_draw(ICON_FOLDER, 16, 20, y + 7, C_DIR, 255);
+            icon_draw(ICON_FOLDER, 16, SIDE_W + 20, y + 7, C_DIR, 255);
         } else {
-            draw_file_glyph(22, y + 8, C_FILE);
+            draw_file_glyph(SIDE_W + 22, y + 8, C_FILE);
         }
 
         char meta[64];
@@ -223,13 +267,39 @@ static void draw(void) {
         int sw = text_width(meta, &g_font_small);
         draw_text(right - tw - 16 - sw, y + 10, meta, C_DIM, &g_font_small);
 
-        int name_max = right - tw - 16 - sw - 16 - 44;
+        int name_max = right - tw - 16 - sw - 16 - (SIDE_W + 44);
         if (name_max < 60) name_max = 60;
-        draw_text_max(44, y + 7, ent[idx].name, tc, &g_font_body, name_max, NULL);
+        draw_text_max(SIDE_W + 44, y + 7, ent[idx].name, tc, &g_font_body,
+                      name_max, NULL);
     }
 
     if (nent == 0)
-        draw_text(44, TOP_H + 20, "空目录", C_DIM, &g_font_body);
+        draw_text(SIDE_W + 44, TOP_H + 20, "空目录", C_DIM, &g_font_body);
+
+    /* the places column */
+    fb_clip_reset();
+    for (int y = TOP_H; y < wh - BOT_H; y++)
+        for (int x = 0; x < SIDE_W; x++) px(x, y, C_BAR);
+    for (int y = TOP_H; y < wh - BOT_H; y++) px(SIDE_W, y, C_LINE);
+    draw_text(16, TOP_H + 12, "位置", C_DIM, &g_font_body);
+    for (int i = 0; i < nplace; i++) {
+        int iy = TOP_H + 40 + i * 36;
+        int on = (i == side_sel);
+        if (on) {
+            fill_round(8, iy, SIDE_W - 16, 30, 8, C_SEL);
+            fill_round(8, iy + 8, 3, 14, 2, C_ACCENT);
+        }
+        if (place[i].kind == 1) {
+            u32 dc = on ? C_ACCENT : 0x9fb0cc;
+            fill_circle(24, iy + 15, 8, dc);
+            fill_circle(24, iy + 15, 4, C_BAR);
+            fill_circle(24, iy + 15, 1, dc);
+        } else {
+            icon_draw(ICON_FOLDER, 16, 16, iy + 7, on ? C_ACCENT : C_DIR, 255);
+        }
+        draw_text(44, iy + 5, place[i].label, on ? C_TEXT : C_DIM,
+                  &g_font_body);
+    }
 
     /* bottom bar */
     int by = wh - BOT_H;
@@ -468,6 +538,24 @@ static void key(XKeyEvent *ev) {
         return;
     }
 
+    if (ks == XK_Tab) {
+        side_focus = !side_focus;
+        if (side_focus && side_sel < 0) side_sel = 0;
+        draw();
+        return;
+    }
+    if (side_focus) {
+        if (ks == XK_Up && side_sel > 0) side_sel--;
+        else if (ks == XK_Down && side_sel + 1 < nplace) side_sel++;
+        else if (ks == XK_Escape) side_focus = 0;
+        else if (ks == XK_Return && side_sel >= 0 && side_sel < nplace) {
+            go(place[side_sel].path);
+            side_focus = 0;
+        }
+        draw();
+        return;
+    }
+
     switch (ks) {
     case XK_Up:    if (sel > 0) sel--; ensure_visible(); break;
     case XK_Down:  if (sel + 1 < nent) sel++; ensure_visible(); break;
@@ -532,7 +620,24 @@ static void click(int x, int y) {
     draw();
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+    if (argc > 1) {
+        struct stat st;
+        if (stat(argv[1], &st) == 0) {
+            if (S_ISDIR(st.st_mode)) {
+                snprintf(cwd, sizeof cwd, "%s", argv[1]);
+            } else {
+                char tmp[1024];
+                snprintf(tmp, sizeof tmp, "%s", argv[1]);
+                char *slash = strrchr(tmp, '/');
+                if (slash) {
+                    snprintf(start_sel, sizeof start_sel, "%s", slash + 1);
+                    *slash = 0;
+                    snprintf(cwd, sizeof cwd, "%s", tmp[0] ? tmp : "/");
+                }
+            }
+        }
+    }
     dpy = XOpenDisplay(NULL);
     if (!dpy) {
         fprintf(stderr, "lyra-fm: cannot open display\n");
@@ -554,7 +659,12 @@ int main(void) {
     XMapWindow(dpy, win);
 
     canvas_alloc(ww, wh);
+    places_scan();
     load_dir();
+    if (start_sel[0]) {
+        for (int i = 0; i < nent; i++)
+            if (!strcmp(ent[i].name, start_sel)) { sel = i; ensure_visible(); break; }
+    }
     draw();
 
     for (;;) {
