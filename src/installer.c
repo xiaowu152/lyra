@@ -102,6 +102,8 @@ static const char *STEP_NAME[6] = {
     "展开系统文件", "安装组件与账户", "写入启动配置"
 };
 
+static int want_count(void);
+
 static const char *MODE_NAME[3] = { "典型安装", "便携安装", "袖珍安装" };
 static const char *MODE_SUB[3]  = { "台式机", "笔记本", "什么都不装" };
 static const char *MODE_DESC[3] = {
@@ -255,9 +257,9 @@ static void draw_confirm(void) {
 
     char dev[64];
     snprintf(dev, sizeof dev, "/dev/%.20s", g_disks[g_ui.sel].name);
-    static const char *k[7] = { "磁盘", "容量", "安装方式", "分区方案",
-                                "引导方式", "登录密码", "预计占用" };
-    const char *v[7];
+    static const char *k[8] = { "磁盘", "容量", "安装方式", "分区方案",
+                                "引导方式", "登录密码", "组件任务", "预计占用" };
+    const char *v[8];
     char vb[3][64];
     static const char *est[3] = {
         "约 130 MB（系统 + 全部组件）", "约 125 MB（系统 + 轻量组件）",
@@ -270,11 +272,17 @@ static void draw_confirm(void) {
     v[3] = g_efi ? "GPT · ESP 64 MB + ext2 数据区" : "MBR · 单分区 ext2 · 1 MiB 对齐";
     v[4] = g_efi ? "GRUB 2（UEFI · shim 签名链）" : "GRUB 2（BIOS）";
     v[5] = "root · 已设置";
-    v[6] = est[g_ui.mode];
-    for (int i = 0; i < 7; i++) {
-        draw_text(cx + 28, ty + 4 + i * 32, k[i], C_DIM, &g_font_body);
-        draw_text(cx + 150, ty + 4 + i * 32, v[i],
-                  i == 5 ? C_GREEN : C_TEXT, &g_font_body);
+    char wb[64];
+    int nq = want_count();
+    if (nq) snprintf(wb, sizeof wb, "目录另选 %d 个", nq);
+    else snprintf(wb, sizeof wb, "随安装方式");
+    v[6] = wb;
+    v[7] = est[g_ui.mode];
+    for (int i = 0; i < 8; i++) {
+        draw_text(cx + 28, ty + 4 + i * 30, k[i], C_DIM, &g_font_body);
+        draw_text(cx + 150, ty + 4 + i * 30, v[i],
+                  i == 5 ? C_GREEN : (i == 6 && nq ? C_ACCENT : C_TEXT),
+                  &g_font_body);
     }
 
     hint("Enter 开始安装    Esc 重新选择");
@@ -298,8 +306,14 @@ static void draw_check(int cx, int cy, u32 c) {
 static void draw_mode(void) {
     page_bg(1);
     int cx = 72, cy = 248, cw = g_fb.w - 144;
+    int nq = want_count();
     draw_text(cx, cy - 28, "三种方式装的是同一个系统，区别只在于带不带可选组件",
               C_DIM, &g_font_body);
+    if (nq) {
+        char q[160];
+        snprintf(q, sizeof q, "组件目录里另有 %d 个安装任务，会一起写进硬盘", nq);
+        draw_text(cx, cy + 8, q, C_ACCENT, &g_font_body);
+    }
 
     for (int i = 0; i < 3; i++) {
         int y = cy + 44 + i * 104;
@@ -1063,17 +1077,47 @@ static int copy_tree(const char *src, const char *dst) {
 /* Everything the chosen mode installs, plus whatever the live session
    already installed: somebody who added five things and then installed the
    system should not have to add them a second time. */
+static void list_add(char *out, size_t n, const char *name) {
+    if (!name[0] || strstr(out, name)) return;
+    size_t l = strlen(out);
+    if (l && l + 1 < n) { out[l++] = ' '; out[l] = 0; }
+    if (l + strlen(name) < n) strcat(out, name);
+}
+
+/* the catalogue on the live disc is a task list: names the user picked,
+   waiting for this moment.  Terminal installs are carried too, so both
+   roads end with the same set on disk. */
+static int want_count(void) {
+    FILE *f = fopen("/var/lib/lyrapkg/want", "r");
+    if (!f) return 0;
+    char b[64];
+    int n = 0;
+    while (fgets(b, sizeof b, f))
+        if (b[0] && b[0] != '\n') n++;
+    fclose(f);
+    return n;
+}
+
 static void component_list(char *out, size_t n) {
     snprintf(out, n, "%s", MODE_LIST[g_ui.mode]);
+
+    FILE *w = fopen("/var/lib/lyrapkg/want", "r");
+    if (w) {
+        char line[64];
+        while (fgets(line, sizeof line, w)) {
+            char *nl = strchr(line, '\n');
+            if (nl) *nl = 0;
+            list_add(out, n, line);
+        }
+        fclose(w);
+    }
+
     DIR *d = opendir("/var/lib/lyrapkg/installed");
     if (!d) return;
     struct dirent *e;
     while ((e = readdir(d))) {
         if (e->d_name[0] == '.' || strstr(e->d_name, ".files")) continue;
-        if (strstr(out, e->d_name)) continue;
-        size_t l = strlen(out);
-        if (l && l + 1 < n) { out[l++] = ' '; out[l] = 0; }
-        if (l + strlen(e->d_name) < n) strcat(out, e->d_name);
+        list_add(out, n, e->d_name);
     }
     closedir(d);
 }

@@ -14,7 +14,10 @@ Xorg、GRUB 是别人的二进制。三个分支共用同一份源码，差异�
 - `stable` — Arch 6.18 LTS + X11，约 59 MB
 - `minimal` — 自建 6.18 tinyconfig，无 X，约 19 MB
 
-**Live 与安装版的区别是根在哪。** Live 的 `/` 是 initramfs（内存），没有登录页；
+**Live 与安装版的区别是根在哪。** Live 的 `/` 是 initramfs（内存），没有登录页。
+组件目录也按根分：Live 里 Enter 只写 `/var/lib/lyrapkg/want`（任务清单），
+安装器写盘时才解包；已安装系统里 Enter 才是立即 `lyrapkg install`。
+**不要在 Live 里往 `/` 装东西**——那是内存。
 安装版把整棵系统树解到 ext2，GRUB 传 `lyra.root=auto`，init 只做
 挂载 + `switch_root`，真正的 PID 1 是硬盘上的 `/init --rooted`。任何“装完就丢”
 的 bug，先问一句：这个写入落在哪个根上。

@@ -7,8 +7,11 @@
  * its index, so adding a package to the repository is enough to make it
  * appear here.  Nothing in this file decides what exists.
  *
- * Enter installs, R removes, U refreshes.  lyrapkg does the actual work; this
- * is only the face.
+ * On an installed system Enter installs now and R removes; lyrapkg does the
+ * actual work.  On the live disc Enter only writes a line to
+ * /var/lib/lyrapkg/want - a task list the installer reads when it lays the
+ * system down.  Nothing is unpacked into the live RAM: the disc's / is
+ * memory, and "select" and "install" are two different moments.
  */
 #include "types.h"
 #include "fb.h"
@@ -132,6 +135,43 @@ static void scan_installed(void) {
     }
 }
 
+/* The live catalogue is a shopping list, not a package manager.  One name
+   per line; the installer copies the list into the target and unpacks the
+   packages there. */
+#define WANT_FILE "/var/lib/lyrapkg/want"
+
+static int want[MAX_ITEMS];
+
+static void want_load(void) {
+    memset(want, 0, sizeof want);
+    FILE *f = fopen(WANT_FILE, "r");
+    if (!f) return;
+    char line[64];
+    while (fgets(line, sizeof line, f)) {
+        char *nl = strchr(line, '\n');
+        if (nl) *nl = 0;
+        if (!line[0]) continue;
+        for (int i = 0; i < nitems; i++)
+            if (!strcmp(item[i].name, line)) { want[i] = 1; break; }
+    }
+    fclose(f);
+}
+
+static void want_save(void) {
+    mkdir("/var/lib/lyrapkg", 0755);
+    FILE *f = fopen(WANT_FILE, "w");
+    if (!f) return;
+    for (int i = 0; i < nitems; i++)
+        if (want[i]) fprintf(f, "%s\n", item[i].name);
+    fclose(f);
+}
+
+static int want_count(void) {
+    int n = 0;
+    for (int i = 0; i < nitems; i++) n += want[i];
+    return n;
+}
+
 static void human(unsigned long b, char *out, int n) {
     if (!b) { snprintf(out, n, "—"); return; }
     if (b >= 1048576) snprintf(out, n, "%.1f MB", (double)b / 1048576.0);
@@ -174,13 +214,17 @@ static void draw_page(void) {
     dots(24, 19);
     draw_text(90, 13, "Lyra 组件目录", C_TEXT, &g_font_body);
     draw_text(72, 64, "按需安装", C_TEXT, HEADF);
-    draw_text(72, 112, "系统本体不包括这些程序 · 选中后从仓库下载，随时可以删掉",
-              C_DIM, &g_font_body);
+    if (on_disk())
+        draw_text(72, 112, "系统本体不包括这些程序 · Enter 立即装到磁盘，R 移除",
+                  C_DIM, &g_font_body);
+    else
+        draw_text(72, 112, "系统本体不包括这些程序 · Enter 加入安装任务，装系统时写进硬盘",
+                  C_DIM, &g_font_body);
     if (on_disk())
         draw_text(72, 138, "已安装到硬盘 · 装的组件重启后还在",
                   C_GREEN, &g_font_body);
     else
-        draw_text(72, 138, "Live 会话 · 装的组件只在内存，重启就没了",
+        draw_text(72, 138, "Live 会话 · 这里只做选择，不会写进内存",
                   C_AMBER, &g_font_body);
 
     int cx = 72, cy = 164, cw = g_fb.w - 144, ch = g_fb.h - 164 - 84;
@@ -217,19 +261,30 @@ static void draw_page(void) {
         draw_text(cx + cw - 208, y, item[idx].known ? sz : "未收录",
                   item[idx].known ? C_TEXT : C_AMBER, &g_font_body);
 
-        const char *st = item[idx].installed ? "已安装"
-                       : (item[idx].known ? "未安装" : "—");
-        u32 stc = item[idx].installed ? C_GREEN
-                : (item[idx].known ? C_DIM : C_AMBER);
+        const char *st;
+        u32 stc;
+        if (!item[idx].known) { st = "—"; stc = C_AMBER; }
+        else if (on_disk()) {
+            st = item[idx].installed ? "已安装" : "未安装";
+            stc = item[idx].installed ? C_GREEN : C_DIM;
+        } else if (want[idx]) { st = "待安装"; stc = C_ACCENT; }
+        else if (item[idx].installed) { st = "内存中"; stc = C_GREEN; }
+        else { st = "未选"; stc = C_DIM; }
         draw_text(cx + cw - 96, y, st, stc, &g_font_body);
     }
 
     if (status[0]) {
         u32 c = status_kind == 1 ? C_GREEN : (status_kind == 2 ? C_RED : C_ACCENT);
         draw_text(cx + 28, cy + ch - 34, status, c, &g_font_body);
-    } else {
+    } else if (on_disk()) {
         draw_text(cx + 28, cy + ch - 34, "↑ ↓ 选择    Enter 安装    R 移除    U 刷新    Esc 返回",
                   C_DIM, &g_font_body);
+    } else {
+        char h[160];
+        snprintf(h, sizeof h,
+                 "↑ ↓ 选择    Enter 加入/取消任务    U 刷新    Esc 返回    已选 %d 个",
+                 want_count());
+        draw_text(cx + 28, cy + ch - 34, h, C_DIM, &g_font_body);
     }
     ui_flush();
 }
@@ -304,12 +359,14 @@ int store_run(int kbd) {
 
     read_index();
     scan_installed();
+    want_load();
     if (!item[0].known) {
         snprintf(status, sizeof status, "正在读取组件目录…");
         draw_page();
         (void)!system("lyrapkg update >/dev/null 2>&1");
         read_index();
         scan_installed();
+        want_load();
         status[0] = 0;
     }
     draw_page();
@@ -327,12 +384,26 @@ int store_run(int kbd) {
             draw_page();
             (void)!system("lyrapkg update >/dev/null 2>&1");
             read_index();
+            want_load();
             status[0] = 0;
         }
         if (k == KEY_ENTER) {
             if (!item[sel].known) {
                 snprintf(status, sizeof status, "%s 不在仓库里，先按 U 刷新", item[sel].name);
                 status_kind = 2;
+            } else if (!on_disk()) {
+                /* live: this is a task list, not an install */
+                want[sel] = !want[sel];
+                want_save();
+                if (want[sel]) {
+                    snprintf(status, sizeof status,
+                             "%s 已加入安装任务 · 装系统时写入硬盘", item[sel].name);
+                    status_kind = 0;
+                } else {
+                    snprintf(status, sizeof status,
+                             "%s 已从任务里移除", item[sel].name);
+                    status_kind = 1;
+                }
             } else if (item[sel].installed) {
                 snprintf(status, sizeof status, "%s 已经装好了", item[sel].name);
                 status_kind = 1;
@@ -342,7 +413,17 @@ int store_run(int kbd) {
             }
         }
         if (k == KEY_R) {
-            if (!item[sel].installed) {
+            if (!on_disk()) {
+                if (want[sel]) {
+                    want[sel] = 0;
+                    want_save();
+                    snprintf(status, sizeof status, "%s 已从任务里移除", item[sel].name);
+                    status_kind = 1;
+                } else {
+                    snprintf(status, sizeof status, "%s 不在任务里", item[sel].name);
+                    status_kind = 2;
+                }
+            } else if (!item[sel].installed) {
                 snprintf(status, sizeof status, "%s 本来就没装", item[sel].name);
                 status_kind = 2;
             } else {
