@@ -158,6 +158,13 @@ printf 'nameserver 10.0.2.3\n' > rootfs/etc/resolv.conf
 mkdir -p rootfs/etc/ssl/certs
 cp vendor/ca-certificates.crt rootfs/etc/ssl/certs/ca-certificates.crt
 
+# Licences travel with the disc.  MIT/BSD/Apache want their notices kept,
+# GPL wants the source or a written offer, OFL wants its text beside the
+# derived bitmap fonts.  SOURCES.md is the index from binary back to source.
+mkdir -p rootfs/usr/share/licenses/lyra
+cp LICENSE LICENSES.md THIRD-PARTY.md SOURCES.md rootfs/usr/share/licenses/lyra/
+cp LICENSES/*.txt rootfs/usr/share/licenses/lyra/
+
 (cd rootfs && find . | ./bin/busybox cpio -o -H newc 2>/dev/null | gzip -9 \
     > ../build/initramfs.cpio.gz)
 

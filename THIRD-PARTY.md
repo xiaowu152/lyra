@@ -14,7 +14,7 @@ Lyra 自己的代码（`src/`、`wm/`、`tools/`）是 MIT，见 `LICENSE`。
 | Linux（latest） | 7.3.6-arch1-1 | GPL-2.0 | <https://archlinux.org/packages/core/x86_64/linux/> |
 | Linux（stable） | 6.18.65-1-lts | GPL-2.0 | <https://archlinux.org/packages/core/x86_64/linux-lts/> |
 | Linux（minimal） | 6.18.63 | GPL-2.0 | <https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.63.tar.xz> |
-| BusyBox | 1.36.1 | GPL-2.0 | <https://busybox.net/downloads/busybox-1.36.1.tar.bz2> |
+| BusyBox | 1.36.1-6ubuntu3.1 | GPL-2.0 | <https://busybox.net/downloads/busybox-1.36.1.tar.bz2> |
 | GRUB（BIOS 与 UEFI） | 2.12 | GPL-3.0-or-later | <https://ftp.gnu.org/gnu/grub/grub-2.12.tar.xz> |
 | shim（微软签名） | 15.8 | BSD-2-Clause | <https://github.com/rhboot/shim> |
 | MokManager（mmx64.efi） | 15.8 | BSD-2-Clause | 同上 |
@@ -24,7 +24,7 @@ Lyra 自己的代码（`src/`、`wm/`、`tools/`）是 MIT，见 `LICENSE`。
 | xeyes | 1.3.0 | MIT / X11 | <https://gitlab.freedesktop.org/xorg/app/xeyes> |
 | xkbcomp | 1.4.6 | MIT / X11 | <https://gitlab.freedesktop.org/xorg/app/xkbcomp> |
 | glibc（仅 X11 层） | 2.39 | LGPL-2.1-or-later | <https://www.gnu.org/software/libc/> |
-| mbedTLS | 3.x（系统库） | Apache-2.0 | <https://github.com/Mbed-TLS/mbedtls> |
+| mbedTLS | 3.x（静态链接进 `/bin/https`） | Apache-2.0 | <https://github.com/Mbed-TLS/mbedtls> |
 | Mozilla CA 证书库 | 2024 | MPL-2.0 | <https://curl.se/ca/cacert.pem> |
 
 `latest` 与 `stable` 的内核是 Arch 官方二进制包，没有修改，`uname -a` 里就是
@@ -48,12 +48,15 @@ Arch 自己的编译时间。`minimal` 的内核由 `tools/build-kernel.sh` 从�
 
 ## 字库
 
-`src/font_data.c` 是把 Noto 字形渲染成 4-bit 灰度位图后的结果，
-源字体为 Noto Sans CJK SC、Noto Sans、Noto Sans Mono，
-三者都是 SIL Open Font License 1.1（<https://scripts.sil.org/OFL>）。
+`src/font_data.c`、`src/font_cjk.c` 是把 Noto 字形渲染成 4-bit 灰度位图后的
+结果，`boot/grub/themes/lyra/*.pf2` 是 Noto Sans / Bold 的 ASCII 子集。
+源字体为 Noto Sans CJK SC、Noto Sans、Noto Sans Mono，© 2010-2012 Google，
+三者都是 **SIL OFL 1.1**，全文在 `LICENSES/OFL-1.1.txt`。
 
-OFL 允许嵌入与再分发；位图不是字体软件本身，因此不受 Reserved Font Name
-条款约束。这里保留署名是出于尊重，也是为了让下游知道字形的来源。
+OFL 把“改变格式”也算作 Modified Version，所以位图仍然按 OFL 分发：
+保留版权声明与许可证，字体名不使用 Noto 的 Reserved Font Name（内部叫
+`g_font_*` 与 `Lyra *`）。OFL 明确允许把字体嵌入、随软件分发和销售，
+也明确不限制用字体排出来的文档。
 
 ## GPL 源码怎么拿
 

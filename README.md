@@ -1,11 +1,11 @@
 # Lyra
 
-> **1.4.2** · 2026-12-11
+> **1.4.3** · 2026-12-11
 >
 > 桌面不再是壁纸：主目录、桌面、文件系统、光盘和 `~/Desktop` 里的东西都以图标
 > 出现；右下角有一双跟着指针转的眼睛，可以拖、可以关、右键桌面就是小组件列表。
-> 1.4.2 把桌面和小组件从窗口管理器里抠成独立源文件（`wm/desk.c`、
-> `wm/widgets.c`），并给 ISO 里每个程序补上了源码对照表（`SOURCES.md`）。
+> 1.4.3 做的是许可证审计：补上 Noto 字库的 OFL、给 GRUB 字体补生成脚本，
+> 并让 ISO 自带 `LICENSES/` 与源码索引。
 > 装到硬盘的系统，根在 ext2 上；Live 无密码；组件目录在 Live 里只是任务清单。
 > 没有 udev、没有无线、没有合成器，具体边界见 [已知限制](#已知限制)。
 
@@ -831,8 +831,9 @@ Lyra 自己的代码是 MIT，见 [`LICENSE`](LICENSE)；源文件头带
 
 **ISO 里每个程序都能追到一份源码。** 自研的二进制由 `src/` 与 `wm/` 下的文件
 编译，第三方的给出版本、上游地址与许可证。逐二进制的对照表在
-[`SOURCES.md`](SOURCES.md)，第三方组件的说明在 [`THIRD-PARTY.md`](THIRD-PARTY.md)，
-许可证全文在 [`LICENSES/`](LICENSES/)。
+[`SOURCES.md`](SOURCES.md)，逐物品的许可证清单在 [`LICENSES.md`](LICENSES.md)，
+第三方组件的说明在 [`THIRD-PARTY.md`](THIRD-PARTY.md)，许可证全文在
+[`LICENSES/`](LICENSES/)。ISO 内的 `/usr/share/licenses/lyra/` 带有同一套文本。
 
 桌面和小组件不是窗口管理器的“内部实现”——它们是 `wm/desk.c` 和
 `wm/widgets.c`，各自可以单独阅读、单独改。dock、标题栏、窗口管理属于
@@ -875,6 +876,7 @@ lyra/
 │                       gen-term-cjk.py / x11-pkgs.txt（钉死 URL 与 sha256）
 ├── shots/              实测截图
 ├── LICENSE             MIT（Lyra 自己的代码）
+├── LICENSES.md         逐物品的许可证清单（代码、字库、ISO、组件）
 ├── SOURCES.md          程序 → 源码；第三方给上游地址与版本
 ├── THIRD-PARTY.md      内核、BusyBox、GRUB、组件包的许可证与源码地址
 ├── LICENSES/           各许可证全文
