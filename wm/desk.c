@@ -134,4 +134,3 @@ void desk_open(int i) {
     char *av[] = { "/usr/bin/lyra-fm", desk[i].path, NULL };
     spawn(av);
 }
-
