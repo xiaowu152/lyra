@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #ifndef WEIOS_FONT_H
 #define WEIOS_FONT_H
 

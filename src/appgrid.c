@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* appgrid.c - the launchpad.
  *
  * Reads .entry files the package manager drops in /usr/share/app: three

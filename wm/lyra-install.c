@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* lyra-install - the installer as an ordinary X window.
  * installer.c does the work; this only supplies a display and key events. */
 #include <fcntl.h>

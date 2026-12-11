@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* xorgconf.c - write the X server a configuration for *this* machine.
  *
  * Lyra has no udev, so X cannot discover its input devices: it would start,

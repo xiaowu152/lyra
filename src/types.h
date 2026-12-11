@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #ifndef LWEIOS_TYPES_H
 #define LWEIOS_TYPES_H
 

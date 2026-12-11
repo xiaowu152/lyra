@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* installer.c - graphical installer for Lyra.
  *
  * Runs inside the live initramfs, draws with the same framebuffer and font

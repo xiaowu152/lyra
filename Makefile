@@ -55,8 +55,8 @@ $(BUILD)/https: src/https.c
 # to speak the X protocol, so it links libX11 and, through it, glibc.  The
 # hand-drawn side of the system stays static and libc-free on purpose; only
 # the process that has to talk to X pays for a libc.
-WM_SRC := wm/lyra-wm.c src/fb.c src/font.c src/icons.c src/icons_data.c src/font_data.c \
-          src/font_cjk.c src/appgrid.c
+WM_SRC := wm/lyra-wm.c wm/desk.c wm/widgets.c src/fb.c src/font.c src/icons.c \
+          src/icons_data.c src/font_data.c src/font_cjk.c src/appgrid.c
 
 $(BUILD)/lyra-wm: $(WM_SRC) $(HDR)
 	@mkdir -p $(BUILD)

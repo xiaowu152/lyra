@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "font.h"
 #include "fb.h"
 #include "font_data.h"

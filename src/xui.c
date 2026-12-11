@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* xui.c - see xui.h.  Not linked into init: only the X clients. */
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>

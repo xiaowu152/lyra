@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #ifndef LYRA_APPGRID_H
 #define LYRA_APPGRID_H
 

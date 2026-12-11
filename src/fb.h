@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #ifndef WEIOS_FB_H
 #define WEIOS_FB_H
 

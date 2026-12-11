@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* lyra-store - the component catalogue as an ordinary X window.
  * store.c does the work; this only supplies a display and key events. */
 #include "../src/types.h"

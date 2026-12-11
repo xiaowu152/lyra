@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* boot.c - the first second of a Lyra session.
  *
  * Three things happen here, in this order:

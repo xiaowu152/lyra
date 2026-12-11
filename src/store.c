@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* store.c - the component catalogue.
  *
  * The base system stays the base system: nothing here is installed until the

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #ifndef LYRA_FONT_CJK_H
 #define LYRA_FONT_CJK_H
 

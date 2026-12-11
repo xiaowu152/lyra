@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #ifndef LYRA_SHA256_H
 #define LYRA_SHA256_H
 

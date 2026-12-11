@@ -81,7 +81,10 @@ make -s VARIANT=latest xapps       # 只重编 X 版组件目录与安装器
 | `wm/lyra-install.c` | `lyra-install`，安装器的 X 窗口 |
 | `src/term.c` | ANSI 子集终端；只支持单色前景 |
 | `src/fb.c` `font.c` `icons.c` | 画布、4-bit 抗锯齿字库、图标 |
-| `wm/lyra-wm.c` | 窗口管理器；桌面图标、小组件（眼睛）、dock、标题栏；唯一动态链接 libX11 的二进制 |
+| `wm/lyra-wm.c` | 窗口管理器：dock、标题栏、窗口管理、动画、事件循环；唯一动态链接 libX11 的二进制 |
+| `wm/desk.c` | 桌面图标（主目录/桌面/文件系统/光盘 + `~/Desktop`），双击交给 lyra-fm |
+| `wm/widgets.c` | 桌面小组件：`widgets[]` 表、开关面板、眼睛、拖动、配置读写 |
+| `wm/wm.h` | 上面三个 .c 共享的画布原语、调色板、屏幕几何与回调 |
 | `wm/lyra-fm.c` | 文件管理器；位置栏（主目录/桌面/根/仓库/光盘），接受 argv 路径 |
 | `variants/*.mk` | 分支变量：内核、字体档、是否带 X11、ISO 名 |
 
@@ -98,9 +101,12 @@ make -s VARIANT=latest xapps       # 只重编 X 版组件目录与安装器
   还要处理焦点。画在壁纸上，X 的窗口栈天然把图标放在最下面。
 - **不要用 xeyes 当桌面小组件**：它的窗口背景写死黑色，放在深色桌面上是补丁；
   眼睛是 WM 自己画的（`eyes_draw_at`），瞳孔用 `XQueryPointer` 跟指针。
-- **小组件是 `widgets[]` 表里的一行，画在壁纸上，不是窗口**。位置和开关存在
-  `/root/.config/lyra/widgets.conf`（`id on x y`）；加组件 = 加一行 +
-  `widget_draw()` 里一个分支，面板/拖动/持久化不用动。
+- **小组件是 `wm/widgets.c` 里 `widgets[]` 的一行，画在壁纸上，不是窗口**。
+  位置和开关存在 `/root/.config/lyra/widgets.conf`（`id on x y`）；加组件 =
+  加一行 + `widget_draw()` 里一个分支，面板/拖动/持久化不用动。
+- **桌面与小组件已经从 wm 本体拆出**（`wm/desk.c`、`wm/widgets.c`）。往
+  `lyra-wm.c` 里加桌面逻辑之前先想清楚它属于哪一块；共享的东西放 `wm/wm.h`，
+  不要把新的 `extern` 再塞回 wm.c 顶部。
 - **`g_font_brand` 只有拉丁字形**。任何中文标题都得用 `g_font_head` 或
   `g_font_body`，否则整行空白——这个坑踩过两次（窗口标题、小组件面板标题）。
 - **XMapWindow 之后不能立刻 XSetInputFocus**：窗口还没 viewable，请求返回

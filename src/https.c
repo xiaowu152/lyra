@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * https - the smallest useful HTTPS client for Lyra.
  *

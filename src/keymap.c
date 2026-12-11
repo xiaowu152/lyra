@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* keymap.c - the US key map shared by the terminal and the login field.
  *
  * The kernel hands us key codes, not letters.  Indexing a 128-entry table by

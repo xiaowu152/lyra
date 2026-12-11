@@ -1,11 +1,11 @@
 # Lyra
 
-> **1.4.1** · 2026-12-09
+> **1.4.2** · 2026-12-11
 >
 > 桌面不再是壁纸：主目录、桌面、文件系统、光盘和 `~/Desktop` 里的东西都以图标
-> 出现，双击用文件管理器打开；右下角有一双跟着指针转的眼睛。1.4.1 把眼睛做成
-> 真正的桌面小组件——可以拖着走，可以关掉，右键桌面（或按 W）就有小组件列表。
-> 文件管理器有“位置”栏：主目录、桌面、文件系统、组件仓库、光盘。
+> 出现；右下角有一双跟着指针转的眼睛，可以拖、可以关、右键桌面就是小组件列表。
+> 1.4.2 把桌面和小组件从窗口管理器里抠成独立源文件（`wm/desk.c`、
+> `wm/widgets.c`），并给 ISO 里每个程序补上了源码对照表（`SOURCES.md`）。
 > 装到硬盘的系统，根在 ext2 上；Live 无密码；组件目录在 Live 里只是任务清单。
 > 没有 udev、没有无线、没有合成器，具体边界见 [已知限制](#已知限制)。
 
@@ -826,12 +826,19 @@ Lyra 自己的代码量很小，站着的地方全是别人的肩膀：
 
 ## 许可
 
-Lyra 自己的代码是 MIT，见 [`LICENSE`](LICENSE)。
+Lyra 自己的代码是 MIT，见 [`LICENSE`](LICENSE)；源文件头带
+`SPDX-License-Identifier: MIT`。
 
-ISO 里还打包了 Linux 内核（GPL-2.0）、BusyBox（GPL-2.0）、GRUB（GPL-3.0）、
-mbedTLS（Apache-2.0），以及组件仓库里的 nano / Lua / SQLite / TCC / dropbear。
-每个组件的版本、许可证与源码地址都列在 [`THIRD-PARTY.md`](THIRD-PARTY.md)；
-分发 ISO 时保留这两个文件即可。
+**ISO 里每个程序都能追到一份源码。** 自研的二进制由 `src/` 与 `wm/` 下的文件
+编译，第三方的给出版本、上游地址与许可证。逐二进制的对照表在
+[`SOURCES.md`](SOURCES.md)，第三方组件的说明在 [`THIRD-PARTY.md`](THIRD-PARTY.md)，
+许可证全文在 [`LICENSES/`](LICENSES/)。
+
+桌面和小组件不是窗口管理器的“内部实现”——它们是 `wm/desk.c` 和
+`wm/widgets.c`，各自可以单独阅读、单独改。dock、标题栏、窗口管理属于
+`lyra-wm` 本体，源码在同一目录。
+
+分发 ISO 时保留 `LICENSE`、`SOURCES.md`、`THIRD-PARTY.md` 与 `LICENSES/` 即可。
 
 ## 目录
 
@@ -847,7 +854,11 @@ lyra/
 │   ├── keymap.c        US 键位表（终端与登录框共用）
 │   ├── store.c         组件目录页（P 键），条目来自仓库索引
 │   └── lyrapkg          命令行组件安装器（装进 /bin）
-├── wm/lyra-wm.c        窗口管理器：唯一动态链接的二进制，链 libX11
+├── wm/
+│   ├── lyra-wm.c       窗口管理器：dock、标题栏、窗口管理、动画
+│   ├── desk.c          桌面图标：主目录 / 桌面 / 文件系统 / 光盘 + ~/Desktop
+│   ├── widgets.c       桌面小组件：眼睛、开关面板、拖动、位置持久化
+│   └── lyra-fm.c       文件管理器；lyra-term / lyra-store / lyra-install 同目录
 ├── variants/           三个分支的变量：内核、字体档、是否带 X11、ISO 名
 ├── boot/grub/          grub.cfg 模板（@TITLE@ 由构建替换）与 themes/lyra 皮肤
 ├── keys/               Secure Boot 密钥与证书（lyra.key 不进 git）
@@ -864,6 +875,8 @@ lyra/
 │                       gen-term-cjk.py / x11-pkgs.txt（钉死 URL 与 sha256）
 ├── shots/              实测截图
 ├── LICENSE             MIT（Lyra 自己的代码）
+├── SOURCES.md          程序 → 源码；第三方给上游地址与版本
 ├── THIRD-PARTY.md      内核、BusyBox、GRUB、组件包的许可证与源码地址
+├── LICENSES/           各许可证全文
 └── lyra-*.iso        三个分支的可启动镜像
 ```

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* lyra-wm.c - the desk, as an X11 client.
  *
  * There is no new toolkit in here.  This links the same fb.c / font.c /
@@ -33,23 +34,8 @@
 #include <time.h>
 #include <math.h>
 
-#include "../src/fb.h"
-/* Xlib owns the name Font (an XID).  Our glyph atlas is a different
-   animal, so it travels under another name inside this file only. */
-#define Font LyraFont
-#include "../src/font.h"
-#undef Font
-#include "../src/icons.h"
 #include "../src/appgrid.h"
-
-#define C_BGC    0x080a12u
-#define C_BG2C   0x111626u
-#define C_TEXTC  0xe8eefau
-#define C_DIMC   0x7a8aacu
-#define C_LINEC  0x2a344eu
-#define C_ACC    0x589cf0u
-#define C_FIELDC 0x121828u
-#define C_TITLE  0x111626u
+#include "wm.h"
 
 #define TITLE_H  30
 #define BORDER   1
@@ -84,17 +70,18 @@ typedef struct {
    from hijacking some later window. */
 typedef struct { int valid, x, y, w, h; long long stamp; } Origin;
 
-static long long now_ms(void) {
+long long now_ms(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
-static Display *dpy;
-static int scr, sw, sh, depth;
-static Window root;
+Display *dpy;
+static int scr, depth;
+int sw, sh;
+Window root;
 static GC gc;
-static Cursor cur;
+Cursor cur;
 static Canvas base, comp, bar;
 /* The root's background pixmap.  It has to hold base *and* dock: every
    time a window moves off a piece of the desktop, X repaints that piece
@@ -104,7 +91,8 @@ static Win wins[64];
 static int nwins;
 static Window focused;
 static Atom wm_delete, wm_protocols, wm_state;
-static int dock_dx, dock_dy, dock_dw, dock_dh;
+static int dock_dx, dock_dw, dock_dh;
+int dock_dy;
 static int have_shape;
 
 /* dock animation state: current scale, velocity, target, click pulse,
@@ -183,353 +171,6 @@ static void icon_draw_scaled(int id, int size, int cx, int cy, u32 color) {
     }
 }
 
-/* ---------------------------------------------------------------- */
-/* wallpaper                                                        */
-/* ---------------------------------------------------------------- */
-/* The desktop is a place, not a picture: fixed doors to the home, the
-   filesystem and the disc, then whatever lives in /root/Desktop.  Double
-   click opens the file manager on that path. */
-
-#define DESK_MAX 48
-#define DI_W     100
-#define DI_H     104
-
-typedef struct {
-    char label[40];
-    char path[512];
-    int  kind;                  /* 0 folder, 1 file, 2 disc */
-} DeskIcon;
-
-static DeskIcon desk[DESK_MAX];
-static int ndesk, desk_sel = -1;
-static long long desk_scan_t, desk_click_t;
-static int desk_click_i = -1;
-static void spawn(char *const argv[]);
-
-/* Desktop widgets.  Not windows: drawn on the wallpaper, so they sit under
-   every window, cannot steal focus, and need no decoration.  This table is
-   also the list the panel shows - adding a widget means one row plus one
-   case in widget_draw().  Position and on/off live in
-   /root/.config/lyra/widgets.conf, so they survive a reboot. */
-typedef struct {
-    const char *id;
-    const char *name;
-    int w, h;                   /* nominal box: hit test and drag bounds */
-    int x, y;                   /* top-left; -1 = not placed yet */
-    int on;
-} Widget;
-
-static Widget widgets[] = {
-    { "eyes", "眼睛", 176, 96, -1, -1, 1 },
-};
-static int nwidgets = (int)(sizeof widgets / sizeof widgets[0]);
-static int wpanel_on, wpanel_sel;
-static int eye_lx = -1, eye_ly = -1;
-static void spawn(char *const argv[]);
-static void draw_base(void);
-static void publish(void);
-
-#define WIDGET_CONF "/root/.config/lyra/widgets.conf"
-
-static void widget_clamp(Widget *w) {
-    if (w->x < 8) w->x = 8;
-    if (w->x > sw - w->w - 8) w->x = sw - w->w - 8;
-    if (w->y < 150) w->y = 150;
-    if (w->y > dock_dy - w->h - 12) w->y = dock_dy - w->h - 12;
-}
-
-static void widget_defaults(void) {
-    for (int i = 0; i < nwidgets; i++) {
-        if (widgets[i].x < 0) {
-            /* above the dock, right of centre - where the eyes used to sit */
-            widgets[i].x = sw - 220;
-            widgets[i].y = dock_dy - 126;
-        }
-        widget_clamp(&widgets[i]);
-    }
-}
-
-static void widget_load(void) {
-    FILE *f = fopen(WIDGET_CONF, "r");
-    if (f) {
-        char id[32];
-        int on, x, y;
-        while (fscanf(f, "%31s %d %d %d", id, &on, &x, &y) == 4)
-            for (int i = 0; i < nwidgets; i++)
-                if (!strcmp(widgets[i].id, id)) {
-                    widgets[i].on = on;
-                    widgets[i].x = x;
-                    widgets[i].y = y;
-                }
-        fclose(f);
-    }
-    widget_defaults();
-}
-
-static void widget_save(void) {
-    mkdir("/root/.config", 0755);
-    mkdir("/root/.config/lyra", 0755);
-    FILE *f = fopen(WIDGET_CONF, "w");
-    if (!f) return;
-    for (int i = 0; i < nwidgets; i++)
-        fprintf(f, "%s %d %d %d\n", widgets[i].id, widgets[i].on,
-                widgets[i].x, widgets[i].y);
-    fclose(f);
-}
-
-static void desk_add(const char *label, const char *path, int kind) {
-    if (ndesk >= DESK_MAX) return;
-    snprintf(desk[ndesk].label, sizeof desk[ndesk].label, "%s", label);
-    snprintf(desk[ndesk].path, sizeof desk[ndesk].path, "%s", path);
-    desk[ndesk].kind = kind;
-    ndesk++;
-}
-
-static int desk_cmp(const void *a, const void *b) {
-    const DeskIcon *x = a, *y = b;
-    if (x->kind != y->kind) return (x->kind == 0) ? -1 : 1;
-    return strcasecmp(x->label, y->label);
-}
-
-static void desk_scan(void) {
-    long long t = now_ms();
-    if (desk_scan_t && t - desk_scan_t < 1200) return;
-    desk_scan_t = t;
-    ndesk = 0;
-    desk_add("主目录", "/root", 0);
-    desk_add("桌面", "/root/Desktop", 0);
-    desk_add("文件系统", "/", 0);
-    if (access("/media/boot", F_OK) == 0) desk_add("光盘", "/media", 2);
-
-    int fixed = ndesk;
-    DIR *d = opendir("/root/Desktop");
-    if (d) {
-        struct dirent *e;
-        while ((e = readdir(d)) && ndesk < DESK_MAX) {
-            if (e->d_name[0] == '.') continue;
-            char p[600];
-            snprintf(p, sizeof p, "/root/Desktop/%s", e->d_name);
-            struct stat st;
-            if (stat(p, &st) != 0) continue;
-            desk_add(e->d_name, p, S_ISDIR(st.st_mode) ? 0 : 1);
-        }
-        closedir(d);
-        qsort(&desk[fixed], (size_t)(ndesk - fixed), sizeof(DeskIcon), desk_cmp);
-    }
-}
-
-static void desk_pos(int i, int *x, int *y) {
-    *x = 40 + (i % 5) * DI_W;
-    *y = 196 + (i / 5) * DI_H;
-}
-
-static int desk_hit(int mx, int my) {
-    for (int i = 0; i < ndesk; i++) {
-        int x, y;
-        desk_pos(i, &x, &y);
-        if (mx >= x + 4 && mx < x + DI_W - 4 && my >= y + 2 && my < y + DI_H - 6)
-            return i;
-    }
-    return -1;
-}
-
-static void desk_file_glyph(int cx, int cy) {
-    int w = 30, h = 38, x = cx - w / 2, y = cy - h / 2;
-    fill_round(x, y, w, h, 3, 0xdfe6f2);
-    fill_rect(x + w - 10, y, 10, 10, 0x9fb0cc);
-    for (int i = 0; i < 3; i++)
-        fill_rect(x + 6, y + 16 + i * 7, w - 12, 2, 0x8b95ab);
-}
-
-static void desk_draw(void) {
-    desk_scan();
-    for (int i = 0; i < ndesk; i++) {
-        int x, y;
-        desk_pos(i, &x, &y);
-        if (y + DI_H > dock_dy - 8) break;
-
-        if (i == desk_sel) {
-            fill_round(x + 6, y + 2, DI_W - 12, DI_H - 10, 12, 0x1b2538);
-            fill_round(x + 6, y + 14, 3, 42, 2, C_ACC);
-        }
-        int tx = x + (DI_W - 60) / 2, ty = y + 8;
-        fill_round(tx, ty, 60, 60, 16, 0x141b2b);
-        stroke_round(tx, ty, 60, 60, 16, 0x27324a, 255);
-        if (desk[i].kind == 0) {
-            icon_draw_center(ICON_FOLDER, 32, tx + 30, ty + 30, 0xe0b054, 255);
-        } else if (desk[i].kind == 2) {
-            fill_circle(tx + 30, ty + 30, 20, 0x9fb0cc);
-            fill_circle(tx + 30, ty + 30, 11, 0x141b2b);
-            fill_circle(tx + 30, ty + 30, 4, 0x6e7b8f);
-        } else {
-            desk_file_glyph(tx + 30, ty + 30);
-        }
-        draw_text_max(x + (DI_W - 88) / 2, y + 76, desk[i].label, C_TEXTC,
-                      &g_font_body, 88, NULL);
-    }
-}
-
-static void eyes_draw_at(const Widget *w) {
-    int cx = w->x + w->w / 2, cy = w->y + w->h / 2;
-    int gap = 80, r = 34;
-    if (eye_lx < 0) { eye_lx = sw / 2; eye_ly = sh / 2; }
-    for (int i = 0; i < 2; i++) {
-        int ex = cx + (i ? gap / 2 : -gap / 2);
-        fill_circle(ex, cy, r + 3, 0x2a344e);
-        fill_circle(ex, cy, r, 0xf2f5fa);
-        float dx = (float)(eye_lx - ex), dy = (float)(eye_ly - cy);
-        float d = sqrtf(dx * dx + dy * dy);
-        if (d < 1.0f) d = 1.0f;
-        float lim = (float)(r - 12);
-        int px = ex + (int)(dx / d * lim);
-        int py = cy + (int)(dy / d * lim);
-        fill_circle(px, py, 11, 0x1b2a44);
-        fill_circle(px - 3, py - 3, 3, 0xffffff);
-    }
-}
-
-static void widget_draw(int i) {
-    if (!widgets[i].on) return;
-    if (!strcmp(widgets[i].id, "eyes")) eyes_draw_at(&widgets[i]);
-}
-
-static void widgets_draw(void) {
-    for (int i = 0; i < nwidgets; i++) widget_draw(i);
-}
-
-static int eyes_on(void) {
-    for (int i = 0; i < nwidgets; i++)
-        if (!strcmp(widgets[i].id, "eyes") && widgets[i].on) return 1;
-    return 0;
-}
-
-static int widget_hit(int mx, int my) {
-    for (int i = nwidgets - 1; i >= 0; i--) {
-        Widget *w = &widgets[i];
-        if (!w->on) continue;
-        if (mx >= w->x && mx < w->x + w->w &&
-            my >= w->y && my < w->y + w->h) return i;
-    }
-    return -1;
-}
-
-/* the panel: the list the user was promised, one row per widget */
-static void wpanel_geom(int *x, int *y, int *w, int *h) {
-    *w = 520;
-    *h = 104 + nwidgets * 60 + 44;
-    *x = (sw - *w) / 2;
-    *y = (sh - *h) / 2 - 30;
-}
-
-static int wpanel_hit(int mx, int my) {
-    int x, y, w, h;
-    wpanel_geom(&x, &y, &w, &h);
-    if (mx < x || mx >= x + w || my < y || my >= y + h) return -1;
-    int i = (my - (y + 102)) / 60;
-    if (i >= 0 && i < nwidgets && my >= y + 102 && my < y + 102 + nwidgets * 60)
-        return i;
-    return -2;                  /* inside the card, but not on a row */
-}
-
-static void wpanel_draw(void) {
-    if (!wpanel_on) return;
-    int x, y, w, h;
-    wpanel_geom(&x, &y, &w, &h);
-    fill_round_alpha(x + 3, y + 12, w, h, 20, 0x000000, 110);
-    fill_round(x, y, w, h, 18, 0x141b2b);
-    stroke_round(x, y, w, h, 18, 0x2a344e, 255);
-    fill_rect(x + 24, y + 88, w - 48, 1, 0x232c40);
-
-    /* brand is latin-only, so a Chinese title has to use the head atlas */
-    draw_text(x + 28, y + 20, "桌面小组件", C_TEXTC, &g_font_head);
-    draw_text(x + 28, y + 60, "拖动可移动 · 这里能开关 · 以后还会有更多",
-              C_DIMC, &g_font_body);
-
-    for (int i = 0; i < nwidgets; i++) {
-        int iy = y + 102 + i * 60;
-        if (i == wpanel_sel) {
-            fill_round(x + 16, iy, w - 32, 52, 12, 0x1d2740);
-            fill_round(x + 16, iy + 14, 3, 24, 2, C_ACC);
-        }
-        /* a small pair of eyes as the row's glyph */
-        fill_circle(x + 46, iy + 26, 15, 0x2a344e);
-        fill_circle(x + 46, iy + 26, 12, 0xf2f5fa);
-        fill_circle(x + 43, iy + 26, 5, 0x1b2a44);
-        fill_circle(x + 72, iy + 26, 15, 0x2a344e);
-        fill_circle(x + 72, iy + 26, 12, 0xf2f5fa);
-        fill_circle(x + 69, iy + 26, 5, 0x1b2a44);
-
-        draw_text(x + 104, iy + 12, widgets[i].name, C_TEXTC, &g_font_body);
-
-        int on = widgets[i].on;
-        int px = x + w - 116, py = iy + 13;
-        fill_round(px, py, 84, 28, 14, on ? 0x14362b : 0x232c40);
-        draw_text(px + (84 - text_width(on ? "开启" : "关闭", &g_font_body)) / 2,
-                  py + 5, on ? "开启" : "关闭",
-                  on ? 0x4fd0a4 : 0x7a8aac, &g_font_body);
-    }
-
-    draw_text(x + 28, y + h - 30,
-              "↑↓ 选择 · Enter 开关 · 右键桌面可再打开 · Esc 关闭",
-              C_DIMC, &g_font_body);
-}
-
-static void wpanel_open(void) {
-    wpanel_on = 1;
-    if (wpanel_sel >= nwidgets) wpanel_sel = 0;
-    draw_base();
-    publish();
-}
-
-static void wpanel_close(void) {
-    if (!wpanel_on) return;
-    wpanel_on = 0;
-    draw_base();
-    publish();
-}
-
-static void widget_toggle(int i) {
-    if (i < 0 || i >= nwidgets) return;
-    widgets[i].on = !widgets[i].on;
-    widget_save();
-    draw_base();
-    publish();
-}
-
-static void widget_drag(int i, int rx, int ry) {
-    Widget *w = &widgets[i];
-    int ox = rx - w->x, oy = ry - w->y;
-    XGrabPointer(dpy, root, False, PointerMotionMask | ButtonReleaseMask,
-                 GrabModeAsync, GrabModeAsync, None, cur, CurrentTime);
-    for (;;) {
-        XEvent m;
-        XMaskEvent(dpy, PointerMotionMask | ButtonReleaseMask, &m);
-        if (m.type == MotionNotify) {
-            int nx = m.xmotion.x_root - ox;
-            int ny = m.xmotion.y_root - oy;
-            if (nx < 8) nx = 8;
-            if (nx > sw - w->w - 8) nx = sw - w->w - 8;
-            if (ny < 150) ny = 150;
-            if (ny > dock_dy - w->h - 12) ny = dock_dy - w->h - 12;
-            if (nx == w->x && ny == w->y) continue;
-            w->x = nx;
-            w->y = ny;
-            draw_base();
-            publish();
-        } else if (m.type == ButtonRelease) {
-            break;
-        }
-    }
-    XUngrabPointer(dpy, CurrentTime);
-    widget_save();
-}
-
-static void desk_open(int i) {
-    if (i < 0 || i >= ndesk) return;
-    char *av[] = { "/usr/bin/lyra-fm", desk[i].path, NULL };
-    spawn(av);
-}
-
 /* the launchpad is an overlay owned by the wm: it draws on the same canvas
    as the wallpaper, so there is no second window to decorate */
 static void draw_toast(void);
@@ -551,7 +192,7 @@ static int grid_offset(void) {
     return (int)(40.0f * (1.0f - e));
 }
 
-static void draw_base(void) {
+void draw_base(void) {
     canvas_begin(&base);
 
     vgrad(0, 0, sw, sh, C_BGC, C_BG2C);
@@ -587,7 +228,7 @@ static void draw_base(void) {
 
     desk_draw();
     widgets_draw();
-    wpanel_draw();
+    widgets_panel_draw();
     draw_toast();
 }
 
@@ -696,7 +337,7 @@ static void dock_flush(void) {
     XFlush(dpy);
 }
 
-static void publish(void) {
+void publish(void) {
     XPutImage(dpy, rootpm, gc, base.img, 0, 0, 0, 0, (unsigned)sw, (unsigned)sh);
     XClearWindow(dpy, root);
     dock_flush();
@@ -1174,7 +815,7 @@ static void raise_win(Win *w) {
 /* launching                                                        */
 /* ---------------------------------------------------------------- */
 
-static void spawn(char *const argv[]) {
+void spawn(char *const argv[]) {
     pid_t p = fork();
     if (p == 0) {
         setsid();
@@ -1186,8 +827,6 @@ static void spawn(char *const argv[]) {
         _exit(127);
     }
 }
-
-static void spawn(char *const argv[]);
 
 static void grid_open(void) {
     XSetInputFocus(dpy, root, RevertToPointerRoot, CurrentTime);
@@ -1403,15 +1042,13 @@ static void handle(XEvent *ev) {
             else grid_close();
             break;
         }
-        if (wpanel_on && ev->xbutton.window == root) {
-            int h = wpanel_hit(ev->xbutton.x, ev->xbutton.y);
-            if (h >= 0) { wpanel_sel = h; widget_toggle(h); }
-            else if (h == -1) wpanel_close();
+        if (widgets_panel_active() && ev->xbutton.window == root) {
+            widgets_panel_click(ev->xbutton.x, ev->xbutton.y);
             break;
         }
         if (ev->xbutton.window == root) {
             focus(NULL);
-            if (ev->xbutton.button == Button3) { wpanel_open(); break; }
+            if (ev->xbutton.button == Button3) { widgets_panel_open(); break; }
             int wi = widget_hit(ev->xbutton.x, ev->xbutton.y);
             if (wi >= 0) {
                 widget_drag(wi, ev->xbutton.x_root, ev->xbutton.y_root);
@@ -1473,22 +1110,7 @@ static void handle(XEvent *ev) {
     case KeyPress: {
         KeyCode k = ev->xkey.keycode;
         if (k == XKeysymToKeycode(dpy, XK_F5)) { toggle_anim(); break; }
-        if (wpanel_on) {
-            if (k == XKeysymToKeycode(dpy, XK_Escape) ||
-                k == XKeysymToKeycode(dpy, XK_w) ||
-                k == XKeysymToKeycode(dpy, XK_W)) { wpanel_close(); break; }
-            if (k == XKeysymToKeycode(dpy, XK_Up) && wpanel_sel > 0) wpanel_sel--;
-            if (k == XKeysymToKeycode(dpy, XK_Down) && wpanel_sel + 1 < nwidgets)
-                wpanel_sel++;
-            if (k == XKeysymToKeycode(dpy, XK_Return) ||
-                k == XKeysymToKeycode(dpy, XK_space)) {
-                widget_toggle(wpanel_sel);
-                break;
-            }
-            draw_base();
-            publish();
-            break;
-        }
+        if (widgets_panel_active() && widgets_panel_key(k)) break;
         if (grid_on) {
             if (k == XKeysymToKeycode(dpy, XK_Escape) ||
                 k == XKeysymToKeycode(dpy, XK_a) ||
@@ -1517,7 +1139,7 @@ static void handle(XEvent *ev) {
         }
         if ((k == XKeysymToKeycode(dpy, XK_w) || k == XKeysymToKeycode(dpy, XK_W)) &&
             !focused) {
-            wpanel_open();
+            widgets_panel_open();
             break;
         }
         if (k == XKeysymToKeycode(dpy, XK_F2)) {
@@ -1635,7 +1257,7 @@ int main(void) {
     XSetWindowBackgroundPixmap(dpy, root, rootpm);
 
     dock_geom();
-    widget_load();
+    widgets_load();
     for (int i = 0; i < DOCK_N; i++) { mag[i] = 1.0f; magt[i] = 1.0f; }
     last_minute = (int)(time(NULL) / 60);
 
@@ -1689,10 +1311,9 @@ int main(void) {
                     int rx, ry, wx, wy;
                     unsigned mask;
                     if (XQueryPointer(dpy, root, &rr, &cr, &rx, &ry, &wx, &wy, &mask)) {
-                        int dx = rx - eye_lx, dy = ry - eye_ly;
-                        if (dx * dx + dy * dy >= 64) {
-                            eye_lx = rx; eye_ly = ry;
-                            if (eyes_on()) { draw_base(); publish(); }
+                        if (widgets_pointer(rx, ry) && widgets_eyes_on()) {
+                            draw_base();
+                            publish();
                         }
                     }
                     continue;

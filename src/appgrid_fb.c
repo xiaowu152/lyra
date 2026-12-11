@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* appgrid_fb.c - the launchpad on the framebuffer desktop.
  *
  * Same page as the wm draws in the graphical session, but here there is no

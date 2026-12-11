@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #ifndef WEIOS_ICONS_H
 #define WEIOS_ICONS_H
 

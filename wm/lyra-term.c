@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* lyra-term.c - a terminal window for the graphical session.
  *
  * Same term.c the framebuffer shell uses: a pty, an ANSI state machine and

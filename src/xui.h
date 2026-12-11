@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* xui - the four things a full-screen Lyra page needs in order to become
  * an ordinary X window.
  *

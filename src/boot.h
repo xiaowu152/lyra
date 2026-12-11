@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #ifndef LWEIOS_BOOT_H
 #define LWEIOS_BOOT_H
 

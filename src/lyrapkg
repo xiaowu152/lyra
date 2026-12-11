@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # lyrapkg - Lyra component installer.
 #
 #   lyrapkg update            refresh the catalogue

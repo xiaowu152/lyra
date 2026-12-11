@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* sha256.c - the one hash the login page needs.
  *
  * Not a general crypto library: no HMAC, no streaming API beyond what the

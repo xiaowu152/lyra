@@ -1,8 +1,11 @@
 # 第三方组件
 
-Lyra 自己的代码（`src/`、`tools/`）是 MIT，见 `LICENSE`。
+Lyra 自己的代码（`src/`、`wm/`、`tools/`）是 MIT，见 `LICENSE`。
 但每个 ISO 里都打包了别人的东西，它们各有各的许可证。这份文件把它们列全，
 包括从哪里拿到对应源码——分发二进制时这是义务，不是客套。
+
+逐二进制的对照表在 **[SOURCES.md](SOURCES.md)**：每个程序由哪些 `.c` 编译、
+第三方二进制来自哪个上游包、版本与地址。许可证全文在 `LICENSES/`。
 
 ## ISO 里有什么
 
@@ -18,8 +21,11 @@ Lyra 自己的代码（`src/`、`tools/`）是 MIT，见 `LICENSE`。
 | X.Org Server | 21.1 | MIT / X11 | <https://www.x.org/releases/> |
 | libX11 | 1.8.7 | MIT / X11 | <https://gitlab.freedesktop.org/xorg/lib/libx11> |
 | xterm | 390 | MIT / X11 | <https://invisible-island.net/xterm/> |
+| xeyes | 1.3.0 | MIT / X11 | <https://gitlab.freedesktop.org/xorg/app/xeyes> |
+| xkbcomp | 1.4.6 | MIT / X11 | <https://gitlab.freedesktop.org/xorg/app/xkbcomp> |
 | glibc（仅 X11 层） | 2.39 | LGPL-2.1-or-later | <https://www.gnu.org/software/libc/> |
 | mbedTLS | 3.x（系统库） | Apache-2.0 | <https://github.com/Mbed-TLS/mbedtls> |
+| Mozilla CA 证书库 | 2024 | MPL-2.0 | <https://curl.se/ca/cacert.pem> |
 
 `latest` 与 `stable` 的内核是 Arch 官方二进制包，没有修改，`uname -a` 里就是
 Arch 自己的编译时间。`minimal` 的内核由 `tools/build-kernel.sh` 从上游源码构建，

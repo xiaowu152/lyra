@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #ifndef LWEIOS_KEYMAP_H
 #define LWEIOS_KEYMAP_H
 

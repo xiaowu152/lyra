@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #ifndef LWEIOS_TERM_H
 #define LWEIOS_TERM_H
 

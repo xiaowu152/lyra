@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #ifndef LYRA_XORGCONF_H
 #define LYRA_XORGCONF_H
 

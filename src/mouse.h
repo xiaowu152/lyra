@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #ifndef WEIOS_MOUSE_H
 #define WEIOS_MOUSE_H
 
