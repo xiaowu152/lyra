@@ -11,7 +11,7 @@
 #define LYRA_XUI_H
 
 /* opens a window, sets g_fb up to draw into it; 0 on success */
-int  xui_open(const char *title, int w, int h);
+int  xui_open(const char *title, int w, int h, const char *res_name);
 void xui_flush(void);
 /* blocks until a key is pressed; returns a KEY_* code and sets *val to 1 */
 int  xui_wait_key(int *val);

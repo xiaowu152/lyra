@@ -25,6 +25,7 @@
 #include <unistd.h>
 
 #include "../src/fb.h"
+#include "../src/xclient.h"
 /* Xlib owns the name Font (an XID); the glyph atlas is a different thing. */
 #define Font LyraFont
 #include "../src/font.h"
@@ -650,11 +651,10 @@ int main(int argc, char **argv) {
 
     win = XCreateSimpleWindow(dpy, root, 120, 80, (unsigned)ww, (unsigned)wh,
                               0, 0, 0);
-    XStoreName(dpy, win, "文件管理器");
+    xclient_announce(dpy, win, "文件管理器", "lyra-fm", "LyraFm", 560, 360);
     XSelectInput(dpy, win, ExposureMask | KeyPressMask | ButtonPressMask |
                            StructureNotifyMask | FocusChangeMask);
     Atom del = XInternAtom(dpy, "WM_DELETE_WINDOW", False);
-    XSetWMProtocols(dpy, win, &del, 1);
     gc = XCreateGC(dpy, win, 0, NULL);
     XSetWindowBackground(dpy, win, BlackPixel(dpy, scr));
     XMapWindow(dpy, win);

@@ -8,7 +8,7 @@
 int store_run(int kbd);
 
 int main(void) {
-    if (xui_open("组件目录", 960, 680) != 0) return 1;
+    if (xui_open("组件目录", 960, 680, "lyra-store") != 0) return 1;
     store_run(-1);
     xui_close();
     return 0;

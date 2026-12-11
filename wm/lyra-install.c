@@ -26,7 +26,7 @@ int main(void) {
     signal(SIGBUS, crash);
     signal(SIGABRT, crash);
 
-    if (xui_open("安装 Lyra", 960, 680) != 0) return 1;
+    if (xui_open("安装 Lyra", 960, 680, "lyra-install") != 0) return 1;
     dprintf(1, "lyra-install: window up\n");
     installer_run(-1);
     xui_close();

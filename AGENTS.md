@@ -109,6 +109,12 @@ make -s VARIANT=latest xapps       # 只重编 X 版组件目录与安装器
   不要把新的 `extern` 再塞回 wm.c 顶部。
 - **`g_font_brand` 只有拉丁字形**。任何中文标题都得用 `g_font_head` 或
   `g_font_body`，否则整行空白——这个坑踩过两次（窗口标题、小组件面板标题）。
+- **自研 GUI 不是“X11 应用”**。X 只给窗口、事件和 `XPutImage` 的画布，像素由
+  `fb.c` 画。写文档或提交信息时说“跑在 X 上的 surface”或“X 客户端”，不要
+  暗示它们用 X 的绘图/字体。真正用 X 绘图的是 Xorg 和 xterm。
+- **新窗口必须过 `xclient_announce()`**（`src/xclient.c`）：WM_CLASS、
+  `_NET_WM_NAME`（UTF-8）、`_NET_WM_PID`、最小尺寸、`WM_DELETE_WINDOW`。
+  少一样，窗口在别的 WM 或任务栏里就是无名氏。
 - **XMapWindow 之后不能立刻 XSetInputFocus**：窗口还没 viewable，请求返回
   BadMatch（被 `on_xerror` 吞掉），标题栏是亮的但键盘没焦点。先 `XSync`。
   症状：新开的窗口收不到任何键，点一下鼠标才正常。

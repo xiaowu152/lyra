@@ -33,7 +33,7 @@ SRC     := src/init.c src/boot.c src/installer.c src/store.c src/term.c src/keym
            src/xorgconf.c $(FONT_SRC) src/font_cjk.c src/icons_data.c
 HDR     := src/types.h src/fb.h src/font.h src/term.h src/icons.h src/boot.h src/keymap.h \
            src/mouse.h src/sha256.h src/xorgconf.h src/font_cjk.h src/appgrid.h \
-           src/xui.h
+           src/xui.h src/xclient.h
 
 # Each branch gets its own build directory, so switching VARIANT can never
 # reuse a binary compiled with the other font atlas.
@@ -63,8 +63,8 @@ $(BUILD)/lyra-wm: $(WM_SRC) $(HDR)
 	$(CC) -O2 -Wall -Wextra -Wno-unused-parameter -Isrc -o $@ $(WM_SRC) -lX11 -lXext -lm
 	strip $@
 
-FM_SRC := wm/lyra-fm.c src/fb.c src/font.c src/icons.c src/icons_data.c src/font_data.c \
-          src/font_cjk.c
+FM_SRC := wm/lyra-fm.c src/xclient.c src/fb.c src/font.c src/icons.c src/icons_data.c \
+          src/font_data.c src/font_cjk.c
 
 $(BUILD)/lyra-fm: $(FM_SRC) $(HDR)
 	@mkdir -p $(BUILD)
@@ -73,8 +73,8 @@ $(BUILD)/lyra-fm: $(FM_SRC) $(HDR)
 
 wm: $(BUILD)/lyra-wm
 
-TERM_SRC := wm/lyra-term.c src/term.c src/fb.c src/font.c src/icons.c src/icons_data.c \
-            src/font_data.c src/font_cjk.c src/keymap.c
+TERM_SRC := wm/lyra-term.c src/term.c src/xclient.c src/fb.c src/font.c src/icons.c \
+            src/icons_data.c src/font_data.c src/font_cjk.c src/keymap.c
 
 $(BUILD)/lyra-term: $(TERM_SRC) $(HDR)
 	@mkdir -p $(BUILD)
@@ -89,8 +89,8 @@ term: $(BUILD)/lyra-term
 # two targets compile the same files a second time with an X window
 # instead of the framebuffer, so the installed desktop can open them
 # without giving up the screen (or the session).
-XAPP_SRC := src/xui.c src/fb.c src/font.c src/icons.c src/icons_data.c src/font_data.c \
-            src/font_cjk.c
+XAPP_SRC := src/xui.c src/xclient.c src/fb.c src/font.c src/icons.c src/icons_data.c \
+            src/font_data.c src/font_cjk.c
 
 $(BUILD)/lyra-store: wm/lyra-store.c src/store.c $(XAPP_SRC) $(HDR) VERSION
 	@mkdir -p $(BUILD)

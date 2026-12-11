@@ -1,11 +1,12 @@
 # Lyra
 
-> **1.4.3** · 2026-12-11
+> **1.4.4** · 2026-12-11
 >
 > 桌面不再是壁纸：主目录、桌面、文件系统、光盘和 `~/Desktop` 里的东西都以图标
 > 出现；右下角有一双跟着指针转的眼睛，可以拖、可以关、右键桌面就是小组件列表。
-> 1.4.3 做的是许可证审计：补上 Noto 字库的 OFL、给 GRUB 字体补生成脚本，
-> 并让 ISO 自带 `LICENSES/` 与源码索引。
+> 1.4.4 把“X11 应用”这个说法改准：自研 GUI 是跑在 X 上的像素 surface，
+> 只有 Xorg 和 xterm 真正用 X 绘图；窗口补齐了 `WM_CLASS`、UTF-8 标题、
+> `_NET_WM_PID` 等 X 客户端礼仪。
 > 装到硬盘的系统，根在 ext2 上；Live 无密码；组件目录在 Live 里只是任务清单。
 > 没有 udev、没有无线、没有合成器，具体边界见 [已知限制](#已知限制)。
 
@@ -101,12 +102,47 @@ PS/2 这条路在两个地方不一样。自建的 minimal 内核把 i8042 和 p
 指针在登录页出现，开机页上没有——那 0.42 秒是一张静止的画，光标停在上面像一粒
 灰尘。开机页上的 dock 图标仍然只是装饰；能点的那个在 X 会话里，见下一节。
 
-## X11：桌面变成了一个 X 客户端
+## X11：X 负责窗口，Lyra 负责像素
 
-`wm/lyra-wm.c` 是 Lyra 自己的窗口管理器。有意思的地方在于它没有引入任何新的绘图
-代码：它链的是同一份 `fb.c`、`font.c`、`icons.c`，只是把 `g_fb.buf` 从 `/dev/fb0`
-指到一块 `XImage` 上。圆角、渐变、4-bit 字库、图标位图全部照旧，X 只负责把这块
-内存送到屏幕上，再把事件送回来。
+`wm/lyra-wm.c` 是 Lyra 自己的窗口管理器。它没有引入任何新的绘图代码：链的是
+同一份 `fb.c`、`font.c`、`icons.c`，只是把 `g_fb.buf` 从 `/dev/fb0` 指到一块
+`XImage` 上。圆角、渐变、4-bit 字库、图标位图全部照旧，X 负责把这块内存送到
+屏幕上，再把事件送回来。
+
+### 别再叫它“X11 应用”
+
+这套桌面里真正用 X 绘图的只有两个：**Xorg** 和 **xterm**。自研的五个 GUI 是
+另一种东西——**像素 surface 客户端**：
+
+| 程序 | 窗口里的像素谁画 | X 做什么 |
+|---|---|---|
+| Xorg | X 协议与显卡驱动 | 全部 |
+| xterm | X 核心字体、X 绘图原语 | 全部 |
+| lyra-wm | `fb.c` / `font.c` / `icons.c` | 给窗口、送事件、焦点、SHAPE 圆角、`XPutImage` 上屏 |
+| lyra-fm | 同上 | 同上 |
+| lyra-store / lyra-install | 同上（`src/xui.c` 包一层窗口） | 同上 |
+| lyra-term（fb 分支） | 同上 | 无 X，直接写 framebuffer |
+
+也就是说：**X 只给一个框、一张画布和一套事件；内容一个像素都不归 X 管。**
+把它们叫“X11 应用”是名不副实，准确的说法是“跑在 X 上的 Lyra surface”。
+
+为什么这么选：4-bit 抗锯齿字库、中文、圆角、统一的视觉，X 核心字体都没有；
+走 Xft 会把 freetype/fontconfig 变成所有客户端的硬依赖，而且字形渲染会和登录页、
+安装器、framebuffer 桌面分叉。代价也要认：没有 X 的字体缓存、没有硬件合成、
+每帧一次 `XPutImage`，窗口是“贴上去的图”，不是 X 原生绘制的界面。
+
+既然窗口还是 X 窗口，客户端礼仪就得到位。`src/xclient.c` 的
+`xclient_announce()` 统一设置 `WM_CLASS`、`_NET_WM_NAME`（UTF-8，中文标题在
+别的窗口管理器里也不会乱码）、`_NET_WM_PID`、最小尺寸和 `WM_DELETE_WINDOW`。
+`xprop` 能查到：
+
+```
+WM_CLASS(STRING) = "lyra-fm", "LyraFm"
+_NET_WM_NAME(UTF8_STRING) = "文件管理器"
+_NET_WM_PID(CARDINAL) = 21168
+WM_NORMAL_HINTS: minimum size 560 by 360
+WM_PROTOCOLS: WM_DELETE_WINDOW
+```
 
 它做的事很少，但都是窗口管理器该做的：
 

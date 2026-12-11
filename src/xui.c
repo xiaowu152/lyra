@@ -11,6 +11,7 @@
 
 #include "types.h"
 #include "fb.h"
+#include "xclient.h"
 
 static Display *dpy;
 static int scr, depth;
@@ -42,7 +43,7 @@ static void redraw(void) {
     XFlush(dpy);
 }
 
-int xui_open(const char *title, int w, int h) {
+int xui_open(const char *title, int w, int h, const char *res_name) {
     dpy = XOpenDisplay(NULL);
     if (!dpy) {
         fprintf(stderr, "lyra: cannot open display\n");
@@ -54,10 +55,9 @@ int xui_open(const char *title, int w, int h) {
     wh = h;
     win = XCreateSimpleWindow(dpy, RootWindow(dpy, scr), 32, 32,
                               (unsigned)ww, (unsigned)wh, 0, 0, 0);
-    XStoreName(dpy, win, title);
+    xclient_announce(dpy, win, title, res_name, res_name, 480, 320);
     XSelectInput(dpy, win, ExposureMask | KeyPressMask | StructureNotifyMask);
     wm_delete = XInternAtom(dpy, "WM_DELETE_WINDOW", False);
-    XSetWMProtocols(dpy, win, &wm_delete, 1);
     gc = XCreateGC(dpy, win, 0, NULL);
     XSetWindowBackground(dpy, win, BlackPixel(dpy, scr));
 

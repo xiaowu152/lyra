@@ -19,6 +19,7 @@
 #include <linux/input-event-codes.h>
 
 #include "../src/fb.h"
+#include "../src/xclient.h"
 #define Font LyraFont
 #include "../src/font.h"
 #undef Font
@@ -118,11 +119,10 @@ int main(int argc, char **argv) {
         const char *base = strrchr(argv[1], '/');
         snprintf(title, sizeof title, "终端 — %s", base ? base + 1 : argv[1]);
     }
-    XStoreName(dpy, win, title);
+    xclient_announce(dpy, win, title, "lyra-term", "LyraTerm", 320, 200);
     XSelectInput(dpy, win, ExposureMask | KeyPressMask | StructureNotifyMask |
                            FocusChangeMask);
     Atom del = XInternAtom(dpy, "WM_DELETE_WINDOW", False);
-    XSetWMProtocols(dpy, win, &del, 1);
     gc = XCreateGC(dpy, win, 0, NULL);
     XSetWindowBackground(dpy, win, BlackPixel(dpy, scr));
     XMapWindow(dpy, win);
