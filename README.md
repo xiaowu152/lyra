@@ -1,12 +1,11 @@
 # Lyra
 
-> **1.4.4** · 2026-12-11
+> **1.4.5** · 2026-12-11
 >
 > 桌面不再是壁纸：主目录、桌面、文件系统、光盘和 `~/Desktop` 里的东西都以图标
 > 出现；右下角有一双跟着指针转的眼睛，可以拖、可以关、右键桌面就是小组件列表。
-> 1.4.4 把“X11 应用”这个说法改准：自研 GUI 是跑在 X 上的像素 surface，
-> 只有 Xorg 和 xterm 真正用 X 绘图；窗口补齐了 `WM_CLASS`、UTF-8 标题、
-> `_NET_WM_PID` 等 X 客户端礼仪。
+> 1.4.5 把组件系统做实：官方后缀 `.lpkg`、包内 manifest、公网仓库
+> `https://xiaowu152.github.io/lyra/repo/`，`lyrapkg` 的终端输出改成英文。
 > 装到硬盘的系统，根在 ext2 上；Live 无密码；组件目录在 Live 里只是任务清单。
 > 没有 udev、没有无线、没有合成器，具体边界见 [已知限制](#已知限制)。
 
@@ -344,11 +343,24 @@ QEMU 的用户态网络 5.9 秒拿到 `10.0.2.15/24`，网关 `10.0.2.2`，DNS `
 | 本体 | 内核、init、busybox、自研桌面、HTTPS 客户端、lyrapkg | 一定有 |
 | 组件 | 编辑器、语言、数据库、编译器、SSH…… | 想要的才装 |
 
-组件是普通的 `tar.gz`，解包到 `/` 就能用——没有依赖求解器，没有数据库，每个包
-都能独立运行。仓库是一行一个组件的索引：
+组件的官方格式是 **`.lpkg`**：一个 tar.gz 容器，根是 `/`，里面多一份
+`usr/share/lyrapkg/<name>.manifest`：
 
 ```
-nano|8.2|282115|f63c5e37...|editors|nano text editor with syntax highlighting
+name=nano
+version=8.2
+arch=x86_64
+entry=/bin/nano
+type=tui
+```
+
+`entry` 和 `type` 决定它出现在程序屋的哪一格；安装器写盘时也读这份 manifest，
+不再按名字写死一张表。1.4.4 及更早的 `.tar.gz` 包仍然能装，新仓库只发 `.lpkg`。
+
+没有依赖求解器，没有数据库，每个包都能独立运行。仓库是一行一个组件的索引：
+
+```
+nano|8.2|282313|3ac31e59...|editors|nano text editor with syntax highlighting
 ```
 
 启动页按 **P** 打开组件目录，X 桌面里点 dock 第二个图标（或从程序屋打开
@@ -370,6 +382,16 @@ R 卸载；终端里也一直可以用 `lyrapkg list / install / remove`。
 来源按顺序找三处：网卡起来之后的仓库（`/etc/lyrapkg.conf` 的 `LYRAPKG_URL`）、
 光盘上的 `/media/repo`、装到硬盘时带过去的 `/repo`。所以一张盘不联网也能装；
 袖珍安装只有目录、没有包，必须联网。
+
+公开仓库是 `repo/` 的一份静态副本，放在 GitHub Pages：
+
+```
+https://xiaowu152.github.io/lyra/repo/
+```
+
+`lyrapkg update` 从这里拉索引，`install` 从这里下 `.lpkg`；换镜像只改
+`/etc/lyrapkg.conf` 一行。`lyrapkg` 的输出是英文——xterm 没有中文字形，
+中文在终端里只会显示成乱码。
 
 目前移植过来的：
 

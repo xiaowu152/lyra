@@ -4,7 +4,7 @@
 #
 #   components/<name>/   <- staging tree, exactly what the user gets
 #   repo/index           <- one line per component, parsed by lyrapkg
-#   repo/pkgs/*.tar.gz   <- the payloads
+#   repo/pkgs/*.lpkg     <- the payloads (a tar.gz with a manifest inside)
 #
 # Everything is built with musl and linked statically: the base system has no
 # shared libraries at all, so a component has to be a single self-contained
@@ -137,8 +137,23 @@ pack() {
     name=$1; ver=$2; cat=$3; sum=$4
     d=$OUT/$name
     [ -d "$d" ] || { echo "skip $name (not built)"; return; }
-    t="$REPO/pkgs/$name-$ver.tar.gz"
-    rm -f "$t"
+
+    # The manifest is what makes a tarball a package: the launcher entry
+    # and the kind of program, instead of a case statement in lyrapkg.
+    case "$name" in
+        nano)     exe=/bin/nano;     typ=tui ;;
+        sqlite)   exe=/bin/sqlite3;  typ=tui ;;
+        lua)      exe=/bin/lua;      typ=cli ;;
+        tcc)      exe=/bin/tcc;      typ=cli ;;
+        dropbear) exe=/bin/dropbear; typ=cli ;;
+        *)        exe=;              typ=cli ;;
+    esac
+    mkdir -p "$d/usr/share/lyrapkg"
+    printf 'name=%s\nversion=%s\narch=x86_64\nentry=%s\ntype=%s\n' \
+        "$name" "$ver" "$exe" "$typ" > "$d/usr/share/lyrapkg/$name.manifest"
+
+    t="$REPO/pkgs/$name-$ver.lpkg"
+    rm -f "$t" "$REPO/pkgs/$name-$ver.tar.gz"
     (cd "$d" && tar --owner=0 --group=0 -czf "$t" .)
     bytes=$(stat -c%s "$t")
     sha=$(sha256sum "$t" | cut -d' ' -f1)

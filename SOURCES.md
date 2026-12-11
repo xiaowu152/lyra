@@ -67,7 +67,7 @@ ISO 里每一个程序，都能追到一份源码。这张表是索引：自研�
 ## 可安装组件
 
 不在系统本体里，只在 `repo/` 的组件包中；`tools/build-components.sh` 从上游
-源码以 musl 静态重编。
+源码以 musl 静态重编，输出 `.lpkg`（tar.gz + `usr/share/lyrapkg/<name>.manifest`）。
 
 | 组件 | 版本 | 许可证 | 源码 |
 |---|---|---|---|

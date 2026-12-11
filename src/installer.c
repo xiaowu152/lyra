@@ -1320,22 +1320,29 @@ static int install(const char *src_dir) {
             MOUNT_DST "/usr/share/app " MOUNT_DST "/etc/lyra && "
             "cp %s/repo/index " MOUNT_DST "/repo/index && "
             "cp %s/repo/index " MOUNT_DST "/var/lib/lyrapkg/index && "
-            "cp %s/repo/pkgs/*.tar.gz " MOUNT_DST "/repo/pkgs/ 2>/dev/null; "
+            "cp %s/repo/pkgs/*.lpkg " MOUNT_DST "/repo/pkgs/ 2>/dev/null; "
             "for c in %s; do "
-            "  set -- %s/repo/pkgs/$c-*.tar.gz; [ -f \"$1\" ] || continue; "
+            "  set -- %s/repo/pkgs/$c-*.lpkg; "
+            "  [ -f \"$1\" ] || set -- %s/repo/pkgs/$c-*.tar.gz; "
+            "  [ -f \"$1\" ] || continue; "
             "  tar xzf \"$1\" -C " MOUNT_DST " || exit 1; "
             "  tar tzf \"$1\" > " MOUNT_DST "/var/lib/lyrapkg/installed/$c.files; "
             "  : > " MOUNT_DST "/var/lib/lyrapkg/installed/$c; "
-            "  case $c in nano) e=/bin/nano; t=tui;; sqlite) e=/bin/sqlite3; t=tui;; "
+            "  e=; t=cli; "
+            "  if [ -f " MOUNT_DST "/usr/share/lyrapkg/$c.manifest ]; then "
+            "    e=$(sed -n 's/^entry=//p' " MOUNT_DST "/usr/share/lyrapkg/$c.manifest); "
+            "    t=$(sed -n 's/^type=//p' " MOUNT_DST "/usr/share/lyrapkg/$c.manifest); "
+            "    [ -n \"$t\" ] || t=cli; "
+            "  else case $c in nano) e=/bin/nano; t=tui;; sqlite) e=/bin/sqlite3; t=tui;; "
             "    lua) e=/bin/lua; t=cli;; tcc) e=/bin/tcc; t=cli;; dropbear) e=/bin/dropbear; t=cli;; "
-            "    *) e=; t=cli;; esac; "
+            "    *) e=; t=cli;; esac; fi; "
             "  [ -n \"$e\" ] && printf '%%s\\n%%s\\ntype=%%s\\n' \"$c\" \"$e\" \"$t\" "
             "> " MOUNT_DST "/usr/share/app/$c.entry; "
             "done; "
             "printf 'lyra:%%s\\n' '%s' > " MOUNT_DST "/etc/lyra/shadow && "
             "chmod 600 " MOUNT_DST "/etc/lyra/shadow && "
             ": > " MOUNT_DST "/etc/lyra/root",
-            src_dir, src_dir, src_dir, list, src_dir, g_pw_hash);
+            src_dir, src_dir, src_dir, list, src_dir, src_dir, g_pw_hash);
         if (system(cmd) != 0) {
             snprintf(g_ui.msg, sizeof g_ui.msg, "安装组件或写入账户失败");
             umount(MOUNT_DST);

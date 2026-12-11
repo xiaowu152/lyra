@@ -1,0 +1,5 @@
+nano|8.2|282313|3ac31e59dc05f1f50984063afd4d8a579ec7d5097a31ce9a984bc5d27ac60a7a|editors|nano text editor with syntax highlighting
+lua|5.4.7|179154|b15edde31e72e65866ef0b87f949188929a273c2f1e864291514d2f8661567ab|dev|Lua 5.4 interpreter
+sqlite|3.46.1|615514|99b93ac7448fb576b678fe91dd2df19cc4e6478e6c5fb922b600894cf14ff4bf|dev|SQLite command line shell
+tcc|0.9.27|103101|3b0815831dd2354d718f0b2332025ad534e176fb867667dbfa3a99bdc152fecf|dev|Tiny C Compiler, build C on the machine
+dropbear|2024.86|489584|ca5778cb9fbb1b5a8b09cd9ed195e3c1e581b8d57a0dac557f8d6105074683ac|network|SSH server and client (dropbear)

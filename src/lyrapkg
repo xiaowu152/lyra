@@ -9,9 +9,12 @@
 #   lyrapkg remove NAME       delete exactly the files it brought
 #   lyrapkg installed         what is on this machine right now
 #
-# A component is a plain tar.gz rooted at "/" - no dependency solver, no
-# database.  Everything in the repository is self-contained by construction,
-# which is the only way a 6 MB system can stay honest about "optional".
+# A component is a .lpkg: a tar.gz rooted at "/" with a manifest at
+# /usr/share/lyrapkg/<name>.manifest (name, version, arch, entry, type).
+# No dependency solver and no database - everything in the repository is
+# self-contained by construction, which is the only way a 6 MB system can
+# stay honest about "optional".  .tar.gz packages from 1.4.4 and older are
+# still accepted.
 #
 # Sources are tried in this order: the network, then the copy that travelled
 # with the install media (/media/repo) or was written to disk (/repo).  A
@@ -28,7 +31,7 @@ LOCAL="/repo /media/repo"
 mkdir -p "$DB/installed"
 
 say() { echo "$*"; }
-err() { echo "错误：$*"; exit 1; }
+err() { echo "lyrapkg: $*" >&2; exit 1; }
 
 # https:// goes through our own client, everything else through busybox
 fetch() {   # fetch URL DEST
@@ -49,18 +52,18 @@ update() {
     mkdir -p "$(dirname "$IDX")"
     tmp="$IDX.new"
     if fetch "$URL/index" "$tmp" && [ -s "$tmp" ]; then
-        mv "$tmp" "$IDX"; say "仓库已更新（网络）"; return 0
+        mv "$tmp" "$IDX"; say "catalogue updated (network)"; return 0
     fi
     rm -f "$tmp"
     if p=$(local_file index); then
-        cp "$p" "$IDX"; say "仓库已更新（本地）"; return 0
+        cp "$p" "$IDX"; say "catalogue updated (local)"; return 0
     fi
-    err "连不上组件仓库，也没有找到本地副本"
+    err "cannot reach the repository, and no local copy exists"
 }
 
 need_index() {
     [ -s "$IDX" ] || update >/dev/null 2>&1 || true
-    [ -s "$IDX" ] || err "组件目录不可用"
+    [ -s "$IDX" ] || err "catalogue unavailable"
 }
 
 human() {
@@ -86,55 +89,73 @@ cmd_list() {
 cmd_info() {
     need_index
     line=$(awk -F'|' -v n="$1" '$1==n{print;exit}' "$IDX")
-    [ -n "$line" ] || err "仓库里没有 $1"
+    [ -n "$line" ] || err "no such component: $1"
     echo "$line" | awk -F'|' '{
-        printf "名称  %s\n版本  %s\n大小  %s 字节\n分类  %s\n说明  %s\n", $1,$2,$3,$5,$6 }'
-    if [ -f "$DB/installed/$1" ]; then echo "状态  已安装"; else echo "状态  未安装"; fi
+        printf "name     %s\nversion  %s\nsize     %s bytes\nsection  %s\ndesc     %s\n", $1,$2,$3,$5,$6 }'
+    if [ -f "$DB/installed/$1" ]; then echo "status   installed"; else echo "status   not installed"; fi
 }
 
 cmd_install() {
     need_index
     name=$1
-    [ -n "$name" ] || err "要装哪个组件？"
+    [ -n "$name" ] || err "which component?"
     line=$(awk -F'|' -v n="$name" '$1==n{print;exit}' "$IDX")
-    [ -n "$line" ] || err "仓库里没有 $name"
+    [ -n "$line" ] || err "no such component: $name"
     ver=$(echo "$line" | cut -d'|' -f2)
     bytes=$(echo "$line" | cut -d'|' -f3)
     sha=$(echo "$line" | cut -d'|' -f4)
 
     if [ -f "$DB/installed/$name" ]; then
-        say "$name 已经装好了"; return 0
+        say "$name is already installed"; return 0
     fi
 
     t=/tmp/lyrapkg-$name.tgz
-    rel="pkgs/$name-$ver.tar.gz"
-    say "获取 $name $ver（$(human "$bytes")）"
+    rel="pkgs/$name-$ver.lpkg"
+    say "fetching $name $ver ($(human "$bytes"))"
     if p=$(local_file "$rel"); then
-        say "本地副本"
+        say "local copy"
         cp "$p" "$t"
     elif fetch "$URL/$rel" "$t" && [ -s "$t" ]; then
-        say "已从仓库下载"
+        say "downloaded from repository"
     else
+        # 1.4.4 and older published plain tarballs
+        rel="pkgs/$name-$ver.tar.gz"
         rm -f "$t"
-        err "下载失败，也没有本地副本"
+        if p=$(local_file "$rel"); then
+            say "local copy (legacy tarball)"
+            cp "$p" "$t"
+        elif fetch "$URL/$rel" "$t" && [ -s "$t" ]; then
+            say "downloaded (legacy tarball)"
+        else
+            rm -f "$t"
+            err "download failed, and no local copy exists"
+        fi
     fi
 
-    say "校验"
-    echo "$sha  $t" | sha256sum -c - >/dev/null 2>&1 || { rm -f "$t"; err "校验不通过，文件可能损坏"; }
+    say "verifying"
+    echo "$sha  $t" | sha256sum -c - >/dev/null 2>&1 || { rm -f "$t"; err "checksum mismatch, the file is corrupt"; }
 
-    say "解包"
-    tar tzf "$t" > "$DB/installed/$name.files" 2>/dev/null || { rm -f "$t"; err "压缩包损坏"; }
-    tar xzf "$t" -C / || { rm -f "$t"; err "解包失败"; }
-    # the launcher reads these; a package without an entry is a command,
-    # not a program, and the grid will not show it
-    case "$name" in
-        nano)     exe=/bin/nano;    typ=tui ;;
-        sqlite)   exe=/bin/sqlite3; typ=tui ;;
-        lua)      exe=/bin/lua;     typ=cli ;;
-        tcc)      exe=/bin/tcc;     typ=cli ;;
-        dropbear) exe=/bin/dropbear; typ=cli ;;
-        *)        exe=;             typ=cli ;;
-    esac
+    say "unpacking"
+    tar tzf "$t" > "$DB/installed/$name.files" 2>/dev/null || { rm -f "$t"; err "corrupt archive"; }
+    tar xzf "$t" -C / || { rm -f "$t"; err "unpack failed"; }
+
+    # The manifest travels inside the package.  A package without one is
+    # either old or hand-made, so fall back to the name table.
+    exe=; typ=cli
+    if [ -f "/usr/share/lyrapkg/$name.manifest" ]; then
+        exe=$(sed -n 's/^entry=//p' "/usr/share/lyrapkg/$name.manifest")
+        typ=$(sed -n 's/^type=//p' "/usr/share/lyrapkg/$name.manifest")
+        [ -n "$typ" ] || typ=cli
+    else
+        case "$name" in
+            nano)     exe=/bin/nano;    typ=tui ;;
+            sqlite)   exe=/bin/sqlite3; typ=tui ;;
+            lua)      exe=/bin/lua;     typ=cli ;;
+            tcc)      exe=/bin/tcc;     typ=cli ;;
+            dropbear) exe=/bin/dropbear; typ=cli ;;
+            *)        exe=;             typ=cli ;;
+        esac
+    fi
     if [ -n "$exe" ]; then
         mkdir -p /usr/share/app
         printf '%s\n%s\ntype=%s\n' "$name" "$exe" "$typ" > "/usr/share/app/$name.entry"
@@ -142,18 +163,18 @@ cmd_install() {
     fi
     date > "$DB/installed/$name"
     rm -f "$t"
-    say "已安装 $name"
+    say "installed $name"
 }
 
 cmd_remove() {
     name=$1
-    [ -f "$DB/installed/$name.files" ] || err "$name 没有安装"
+    [ -f "$DB/installed/$name.files" ] || err "$name is not installed"
     while IFS= read -r p; do
         case "$p" in ""|.|./) continue;; esac
         rm -f "/${p#./}"
     done < "$DB/installed/$name.files"
     rm -f "$DB/installed/$name.files" "$DB/installed/$name"
-    say "已移除 $name"
+    say "removed $name"
 }
 
 cmd_installed() {
@@ -163,7 +184,7 @@ cmd_installed() {
         case "$f" in *.files) continue;; esac
         basename "$f"; n=$((n+1))
     done
-    [ "$n" -eq 0 ] && say "（没有安装任何组件）"
+    [ "$n" -eq 0 ] && say "(nothing installed)"
     return 0
 }
 
@@ -174,5 +195,5 @@ case "$1" in
     install)   shift; cmd_install "$1" ;;
     remove)    shift; cmd_remove "$1" ;;
     installed) cmd_installed ;;
-    *)         echo "用法：lyrapkg [update|list|info|install|remove|installed] [组件名]"; exit 1 ;;
+    *)         echo "usage: lyrapkg [update|list|info|install|remove|installed] [component]"; exit 1 ;;
 esac

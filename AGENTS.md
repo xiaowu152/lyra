@@ -109,6 +109,12 @@ make -s VARIANT=latest xapps       # 只重编 X 版组件目录与安装器
   不要把新的 `extern` 再塞回 wm.c 顶部。
 - **`g_font_brand` 只有拉丁字形**。任何中文标题都得用 `g_font_head` 或
   `g_font_body`，否则整行空白——这个坑踩过两次（窗口标题、小组件面板标题）。
+- **组件包的官方后缀是 `.lpkg`**：tar.gz 容器 + `usr/share/lyrapkg/<name>.manifest`
+  （name/version/arch/entry/type）。安装器与 `lyrapkg` 都读 manifest；不要再往
+  代码里加按包名写死的 entry 表。新仓库只发 `.lpkg`，但保留读旧 `.tar.gz` 的
+  兼容分支。
+- **`lyrapkg` 的输出必须是英文**：它跑在 xterm 里，xterm 只有 ASCII 字形，
+  中文会变成乱码。图形安装器可以用中文。
 - **自研 GUI 不是“X11 应用”**。X 只给窗口、事件和 `XPutImage` 的画布，像素由
   `fb.c` 画。写文档或提交信息时说“跑在 X 上的 surface”或“X 客户端”，不要
   暗示它们用 X 的绘图/字体。真正用 X 绘图的是 Xorg 和 xterm。

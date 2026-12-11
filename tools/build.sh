@@ -67,8 +67,9 @@ chmod +x rootfs/bin/lyrapkg
 cat > rootfs/etc/lyrapkg.conf <<EOS
 # where the optional components live.  The live disc and a typical install
 # both carry a copy, so this URL only matters on a pocket install or when
-# the repository has moved.
-LYRAPKG_URL=http://10.0.2.2:8000
+# the repository has moved.  The public one is a static copy of repo/ on
+# GitHub Pages; point this elsewhere to use a mirror.
+LYRAPKG_URL=https://xiaowu152.github.io/lyra/repo
 EOS
 # The X11 layer, when the branch carries one: a server and a terminal that
 # are not ours, and the window manager that is.  Fetched by
