@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: MIT
 # Create the Lyra Secure Boot key and certificate.
 #
 # keys/lyra.key is the private key and never goes into git.  keys/lyra.crt

@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: MIT
 # Build one Lyra branch: initramfs (our init + busybox + optionally the
 # e1000 module) wrapped in a GRUB ISO around a kernel.
 #

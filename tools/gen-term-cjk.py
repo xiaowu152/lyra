@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
 """Generate the terminal's CJK face: 16x17, 4bpp, GB2312 level 1 + symbols.
 
 The desktop fonts (font_data.c) are proportional and 17px wide; a terminal

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
 """Extract a set of kernel modules (plus their dependencies) from an Arch
 kernel package into vendor/<branch>/ as plain .ko files.
 

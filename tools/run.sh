@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: MIT
 # Boot a Lyra branch with a window and user-mode networking.
 #   tools/run.sh            # latest
 #   tools/run.sh stable

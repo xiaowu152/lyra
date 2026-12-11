@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: MIT
 # fetch-x11.sh - assemble the X11 layer that Lyra's window manager speaks to.
 #
 # Every pixel of the desktop is ours; X is only the wire between lyra-wm

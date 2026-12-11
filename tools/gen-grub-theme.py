@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
 """Generate the Lyra GRUB theme bitmaps.
 
 The palette is the one src/boot.c draws with: #080a12 -> #111626, accent

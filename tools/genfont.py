@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
 """Generate 4-bit anti-aliased glyph atlases for Lyra.
 
 Each pixel stores a 0..15 coverage value, two pixels per byte.  The kernel

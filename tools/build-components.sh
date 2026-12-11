@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: MIT
 # Build the optional components and pack them into the on-disc repository.
 #
 #   components/<name>/   <- staging tree, exactly what the user gets

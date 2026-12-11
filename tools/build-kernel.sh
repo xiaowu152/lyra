@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: MIT
 # Build the kernel used by the "minimal" branch.
 #
 # The other two branches ship a distribution kernel untouched (17 MB of

@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: MIT
 # Boot a Lyra ISO headless, optionally type keys, take a screenshot.
 #   tools/shot.sh [out.ppm] [boot_wait_seconds] [key key ...]
 #   VARIANT=minimal tools/shot.sh ...

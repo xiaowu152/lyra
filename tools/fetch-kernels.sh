@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: MIT
 # Fetch the prebuilt distribution kernels used by the latest and stable
 # branches.  They are the stock Arch Linux packages - no patching, no
 # recompiling.  The minimal branch does not use this script; its kernel is

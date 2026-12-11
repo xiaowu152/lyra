@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: MIT
 # Fetch the Microsoft-signed shim and the Canonical-signed GRUB that Lyra
 # chainloads on UEFI machines.
 #
