@@ -1,11 +1,11 @@
 # Lyra
 
-> **1.4.5** · 2026-12-11
+> **1.4.6** · 2026-12-12
 >
 > 桌面不再是壁纸：主目录、桌面、文件系统、光盘和 `~/Desktop` 里的东西都以图标
 > 出现；右下角有一双跟着指针转的眼睛，可以拖、可以关、右键桌面就是小组件列表。
-> 1.4.5 把组件系统做实：官方后缀 `.lpkg`、包内 manifest、公网仓库
-> `https://xiaowu152.github.io/lyra/repo/`，`lyrapkg` 的终端输出改成英文。
+> 1.4.6 让 `lyrapkg` 能读外部仓库：Deb 的索引、依赖解析、下载解包全通；
+> RPM 支持直接 URL 解包，仓库级依赖解析暂不做（索引 78 MB）。
 > 装到硬盘的系统，根在 ext2 上；Live 无密码；组件目录在 Live 里只是任务清单。
 > 没有 udev、没有无线、没有合成器，具体边界见 [已知限制](#已知限制)。
 
@@ -382,6 +382,60 @@ R 卸载；终端里也一直可以用 `lyrapkg list / install / remove`。
 来源按顺序找三处：网卡起来之后的仓库（`/etc/lyrapkg.conf` 的 `LYRAPKG_URL`）、
 光盘上的 `/media/repo`、装到硬盘时带过去的 `/repo`。所以一张盘不联网也能装；
 袖珍安装只有目录、没有包，必须联网。
+
+### 外部的 Deb / RPM 仓库
+
+`lyrapkg` 也能读主流的二进制仓库。它不认识 dpkg/rpm 的数据库，只做三件事：
+读索引、按名字解依赖、把包解到根。
+
+```sh
+lyrapkg deb update                 # 拉 Debian 的 Packages.gz（默认 bookworm main）
+lyrapkg deb search editor
+lyrapkg deb info hello
+lyrapkg deb deps hello             # 递归依赖，缺了就退出 1
+lyrapkg deb install hello
+lyrapkg deb install --force hello  # 允许覆盖已存在的文件
+lyrapkg deb remove hello
+```
+
+依赖按 `Depends` 的名字递归解析，版本约束（`libc6 (>= 2.34)`）目前忽略——只回答
+“在不在”，不回答“版本够不够”。找不到的依赖会一次列全：
+
+```
+lyrapkg: missing dependencies: libfoo libbar
+```
+
+镜像默认是清华的 Debian bookworm，改 `/etc/lyrapkg.conf` 或环境变量即可：
+
+```
+LYRAPKG_DEB_URL=https://mirrors.tuna.tsinghua.edu.cn/debian
+LYRAPKG_DEB_SUITE=bookworm
+LYRAPKG_DEB_COMP=main
+LYRAPKG_DEB_ARCH=amd64
+```
+
+RPM 走另一条路：
+
+```sh
+lyrapkg rpm install https://.../which-2.21-20.el8.x86_64.rpm
+```
+
+`rpm2cpio | cpio` 解包，验证可用；但**没有实现 RPM 仓库索引**——AlmaLinux 8 的
+`primary.xml.gz` 有 78 MB，解压后半 GB，在 6 MB 的系统里解析它不是“支持”，
+是自欺。RPM 仓库级的依赖解析留到以后有增量索引再说。
+
+三条边界要记住：
+
+1. **不跑 maintainer 脚本**。deb 的 `postinst`、rpm 的 `%post` 都不会执行，
+   所以依赖这些脚本的服务（systemd 单元、ldconfig、用户创建）不会生效。
+2. **压缩格式有限**。Debian bookworm 的 `data.tar.xz` 能解；Ubuntu 24.04 的
+   `data.tar.zst` 会明确报错，因为这个 busybox 没有 zstd。
+3. **`--root` 遇到 usrmerge 会绕**。Debian 的 `/lib` 是指向 `usr/lib` 的链接，
+   解到临时根时符号链接的解析和真实根不同；装到 `/` 没有这个问题。
+
+最重要的现实：Lyra 不是 Debian。装进来的包如果依赖 glibc 的 ABI，Lyra 的
+musl/自建运行时并不提供；`hello` 能解包，但能不能跑取于它依赖什么。这个工具
+解决的是“取包和解包”，不是“把 Debian 装进 Lyra”。
 
 公开仓库是 `repo/` 的一份静态副本，放在 GitHub Pages：
 

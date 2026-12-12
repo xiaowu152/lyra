@@ -188,6 +188,254 @@ cmd_installed() {
     return 0
 }
 
+# ---------------------------------------------------------------- deb
+# A Debian repository is an index (Packages) plus a pool of .deb files.
+# We read the index, resolve Depends by name (version constraints are
+# ignored), and unpack data.tar.* - no dpkg database, no maintainer
+# scripts.  The default suite is Debian bookworm because its packages use
+# xz, which busybox tar reads; Ubuntu's zstd payloads are refused with a
+# clear message instead of a tar error.
+DEB_URL=${LYRAPKG_DEB_URL:-https://mirrors.tuna.tsinghua.edu.cn/debian}
+DEB_SUITE=${LYRAPKG_DEB_SUITE:-bookworm}
+DEB_COMP=${LYRAPKG_DEB_COMP:-main}
+DEB_ARCH=${LYRAPKG_DEB_ARCH:-amd64}
+DEB_DIR=$DB/deb
+
+deb_field() {   # paragraph field
+    local p f
+    p=$1; f=$2
+    printf '%s\n' "$p" | sed -n "s/^$f: //p" | head -1
+}
+
+deb_para() {    # name -> one paragraph
+    awk -v n="$1" '
+        /^Package: / { cur = $2; buf = "" }
+        cur == n { buf = buf $0 "\n" }
+        cur == n && /^$/ { printf "%s", buf; done = 1; exit }
+        END { if (cur == n && !done) printf "%s", buf }
+    ' "$DEB_DIR/Packages"
+}
+
+deb_deps_of() { # paragraph -> names, first alternative only
+    local d a
+    d=$(deb_field "$1" Depends)
+    [ -n "$d" ] || return 0
+    printf '%s\n' "$d" | tr ',' '\n' | while IFS= read -r alt; do
+        a=${alt%%|*}
+        a=$(printf '%s' "$a" | sed 's/([^)]*)//g; s/:[a-z0-9-]*//g; s/[[:space:]]//g')
+        [ -n "$a" ] && printf '%s\n' "$a"
+    done | sort -u
+}
+
+DEB_SEEN=""; DEB_ORDER=""; DEB_MISSING=""
+
+deb_visit() {
+    local name p d
+    name=$1
+    case " $DEB_SEEN " in *" $name "*) return 0 ;; esac
+    DEB_SEEN="$DEB_SEEN $name"
+    p=$(deb_para "$name")
+    if [ -z "$p" ]; then
+        DEB_MISSING="$DEB_MISSING $name"
+        return 0
+    fi
+    for d in $(deb_deps_of "$p"); do
+        deb_visit "$d"
+    done
+    DEB_ORDER="$DEB_ORDER $name"
+}
+
+deb_member() {  # deb -> data.tar.* member name
+    local m
+    m=$(ar t "$1" 2>/dev/null | grep '^data\.tar\.' | head -1)
+    printf '%s\n' "$m"
+}
+
+deb_conflicts() {   # deb, root -> up to ten existing non-directory paths
+    local member f
+    member=$(deb_member "$1")
+    case "$member" in
+        *.xz)  ar p "$1" "$member" | tar tvJf - ;;
+        *.gz)  ar p "$1" "$member" | tar tvzf - ;;
+        *.bz2) ar p "$1" "$member" | tar tvjf - ;;
+        *)     return 0 ;;
+    esac | awk '$1 !~ /^d/ { print $NF }' | while IFS= read -r f; do
+        case "$f" in .|./) continue ;; ./*) f=${f#.} ;; esac
+        [ -e "${2%/}$f" ] && printf '%s\n' "$f"
+    done | head -10
+}
+
+deb_unpack() {  # deb, root
+    local member
+    member=$(deb_member "$1")
+    [ -n "$member" ] || return 1
+    case "$member" in
+        *.xz)  ar p "$1" "$member" | tar xJf - -C "$2" ;;
+        *.gz)  ar p "$1" "$member" | tar xzf - -C "$2" ;;
+        *.bz2) ar p "$1" "$member" | tar xjf - -C "$2" ;;
+        *.zst) err "package uses zstd; this busybox cannot unpack it" ;;
+        *)     err "unknown data member: $member" ;;
+    esac
+}
+
+deb_install_one() { # paragraph, root, force
+    local p name ver arch member c
+    p=$1; root=$2; force=$3
+    name=$(deb_field "$p" Package)
+    ver=$(deb_field "$p" Version)
+    arch=$(deb_field "$p" Architecture)
+
+    [ "$arch" = "$DEB_ARCH" ] || [ "$arch" = "all" ] || {
+        say "skip $name ($arch)"; return 0; }
+
+    if [ "$force" != 1 ]; then
+        c=$(deb_conflicts "/tmp/lyrapkg-$name.deb" "$root")
+        [ -z "$c" ] || err "$name would overwrite: $(printf '%s ' $c)"
+    fi
+
+    say "unpacking ${name}_${ver}_${arch}"
+    deb_unpack "/tmp/lyrapkg-$name.deb" "$root" || err "unpack failed: $name"
+
+    mkdir -p "$DEB_DIR/installed"
+    printf '%s\n' "$p" > "$DEB_DIR/installed/$name.control"
+    member=$(deb_member "/tmp/lyrapkg-$name.deb")
+    case "$member" in
+        *.xz)  ar p "/tmp/lyrapkg-$name.deb" "$member" | tar tJf - > "$DEB_DIR/installed/$name.files" ;;
+        *.gz)  ar p "/tmp/lyrapkg-$name.deb" "$member" | tar tzf - > "$DEB_DIR/installed/$name.files" ;;
+        *.bz2) ar p "/tmp/lyrapkg-$name.deb" "$member" | tar tjf - > "$DEB_DIR/installed/$name.files" ;;
+    esac
+    date > "$DEB_DIR/installed/$name"
+}
+
+cmd_deb_update() {
+    mkdir -p "$DEB_DIR"
+    rel="dists/$DEB_SUITE/$DEB_COMP/binary-$DEB_ARCH/Packages.gz"
+    say "fetching $DEB_URL/$rel"
+    fetch "$DEB_URL/$rel" "$DEB_DIR/Packages.gz" || err "cannot fetch the Debian index"
+    gunzip -c "$DEB_DIR/Packages.gz" > "$DEB_DIR/Packages" || err "corrupt index"
+    say "index: $(grep -c '^Package: ' "$DEB_DIR/Packages") packages"
+}
+
+cmd_deb_search() {
+    [ -s "$DEB_DIR/Packages" ] || cmd_deb_update
+    awk -v k="$1" '
+        /^Package: / { name = $2 }
+        /^Description: / { if (index(name, k) || index($0, k)) print name " - " substr($0, 14) }
+    ' "$DEB_DIR/Packages" | head -20
+}
+
+cmd_deb_info() {
+    [ -s "$DEB_DIR/Packages" ] || cmd_deb_update
+    p=$(deb_para "$1")
+    [ -n "$p" ] || err "no such Debian package: $1"
+    printf '%s\n' "$p" | sed -n 's/^\(Package\|Version\|Architecture\|Depends\|Installed-Size\|Filename\|Description\): /\1  /p'
+}
+
+cmd_deb_deps() {
+    [ -s "$DEB_DIR/Packages" ] || cmd_deb_update
+    DEB_SEEN=""; DEB_ORDER=""; DEB_MISSING=""
+    deb_visit "$1"
+    say "order:$DEB_ORDER"
+    [ -z "$DEB_MISSING" ] || { say "missing:$DEB_MISSING"; exit 1; }
+}
+
+cmd_deb_install() {
+    force=0; root=/
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --force) force=1; shift ;;
+            --root)  root=$2; shift 2 ;;
+            *) break ;;
+        esac
+    done
+    [ -n "$1" ] || err "which Debian package?"
+    [ -s "$DEB_DIR/Packages" ] || cmd_deb_update
+    mkdir -p "$root"
+
+    DEB_SEEN=""; DEB_ORDER=""; DEB_MISSING=""
+    deb_visit "$1"
+    [ -z "$DEB_MISSING" ] || err "missing dependencies:$DEB_MISSING"
+    say "plan:$DEB_ORDER"
+
+    DEB_DONE=""
+    for name in $DEB_ORDER; do
+        case " $DEB_DONE " in *" $name "*) continue ;; esac
+        DEB_DONE="$DEB_DONE $name"
+        p=$(deb_para "$name")
+        ver=$(deb_field "$p" Version)
+        fn=$(deb_field "$p" Filename)
+        sha=$(deb_field "$p" SHA256)
+        t="/tmp/lyrapkg-$name.deb"
+        if [ ! -f "$t" ]; then
+            say "fetching $name $ver"
+            fetch "$DEB_URL/$fn" "$t" || { rm -f "$t"; err "download failed: $name"; }
+            echo "$sha  $t" | sha256sum -c - >/dev/null 2>&1 || \
+                { rm -f "$t"; err "checksum mismatch: $name"; }
+        fi
+        deb_install_one "$p" "$root" "$force"
+        rm -f "$t"
+    done
+    say "installed:$DEB_ORDER"
+}
+
+cmd_deb_remove() {
+    local name f p
+    name=$1
+    f="$DEB_DIR/installed/$name.files"
+    [ -f "$f" ] || err "$name is not installed (deb)"
+    while IFS= read -r p; do
+        case "$p" in .|./) continue ;; ./*) p=${p#.} ;; esac
+        rm -f "/$p" 2>/dev/null
+    done < "$f"
+    rm -f "$f" "$DEB_DIR/installed/$name.control" "$DEB_DIR/installed/$name"
+    say "removed $name"
+}
+
+# ---------------------------------------------------------------- rpm
+# No repository index: Alma 8's primary.xml.gz is 78 MB, and parsing half a
+# gigabyte of XML inside a 6 MB system is not something to pretend works.
+# What is honest and useful is installing a package you point at, with the
+# same unpack path (rpm2cpio | cpio) that rpm itself uses.
+cmd_rpm_install() {
+    local url name t files c f
+    force=0; root=/
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --force) force=1; shift ;;
+            --root)  root=$2; shift 2 ;;
+            *) break ;;
+        esac
+    done
+    url=$1
+    [ -n "$url" ] || err "usage: lyrapkg rpm install [--force] [--root DIR] URL"
+    mkdir -p "$root"
+    name=$(basename "$url" .rpm)
+    t=/tmp/lyrapkg-$name.rpm
+    say "fetching $name"
+    fetch "$url" "$t" || { rm -f "$t"; err "download failed"; }
+
+    busybox rpm2cpio "$t" > "$t.cpio" 2>/dev/null || { rm -f "$t" "$t.cpio"; err "not an RPM"; }
+    files=$(busybox cpio -t < "$t.cpio" 2>/dev/null | head -200)
+    [ -n "$files" ] || { rm -f "$t" "$t.cpio"; err "empty RPM payload"; }
+
+    if [ "$force" != 1 ]; then
+        c=""
+        for f in $files; do
+            [ -e "$root/$f" ] && c="$c $f"
+        done
+        [ -z "$c" ] || err "$name would overwrite: $(printf '%s ' $c | cut -c1-200)"
+    fi
+
+    say "unpacking $name"
+    ( cd "$root" && busybox cpio -idmu < "$t.cpio" ) || err "unpack failed"
+    mkdir -p "$DB/installed"
+    busybox cpio -t < "$t.cpio" > "$DB/installed/rpm-$name.files"
+    date > "$DB/installed/rpm-$name"
+    rm -f "$t" "$t.cpio"
+    say "installed $name"
+}
+
+
 case "$1" in
     update)    update ;;
     list|"")   cmd_list ;;
@@ -195,5 +443,22 @@ case "$1" in
     install)   shift; cmd_install "$1" ;;
     remove)    shift; cmd_remove "$1" ;;
     installed) cmd_installed ;;
+    deb)
+        shift
+        case "$1" in
+            update)    cmd_deb_update ;;
+            search)    shift; cmd_deb_search "$1" ;;
+            info)      shift; cmd_deb_info "$1" ;;
+            deps)      shift; cmd_deb_deps "$1" ;;
+            install)   shift; cmd_deb_install "$@" ;;
+            remove)    shift; cmd_deb_remove "$1" ;;
+            *)         echo "usage: lyrapkg deb [update|search|info|deps|install|remove]" >&2; exit 1 ;;
+        esac ;;
+    rpm)
+        shift
+        case "$1" in
+            install) shift; cmd_rpm_install "$@" ;;
+            *)       echo "usage: lyrapkg rpm install [--force] [--root DIR] URL" >&2; exit 1 ;;
+        esac ;;
     *)         echo "usage: lyrapkg [update|list|info|install|remove|installed] [component]"; exit 1 ;;
 esac
