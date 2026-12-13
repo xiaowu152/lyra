@@ -1,11 +1,13 @@
 # Lyra
 
-> **1.4.6** · 2026-12-12
+> **1.4.7** · 2026-12-13
 >
 > 桌面不再是壁纸：主目录、桌面、文件系统、光盘和 `~/Desktop` 里的东西都以图标
 > 出现；右下角有一双跟着指针转的眼睛，可以拖、可以关、右键桌面就是小组件列表。
 > 1.4.6 让 `lyrapkg` 能读外部仓库：Deb 的索引、依赖解析、下载解包全通；
 > RPM 支持直接 URL 解包，仓库级依赖解析暂不做（索引 78 MB）。
+> 1.4.7 给 Deb 加了 glibc 门槛：套件按目标根的 glibc 选，`libc6` 永不安装，
+> 计划里任何一条版本不够就一个文件都不解。
 > 装到硬盘的系统，根在 ext2 上；Live 无密码；组件目录在 Live 里只是任务清单。
 > 没有 udev、没有无线、没有合成器，具体边界见 [已知限制](#已知限制)。
 
@@ -389,23 +391,22 @@ R 卸载；终端里也一直可以用 `lyrapkg list / install / remove`。
 读索引、按名字解依赖、把包解到根。
 
 ```sh
-lyrapkg deb update                 # 拉 Debian 的 Packages.gz（默认 bookworm main）
+lyrapkg deb update                 # 拉 Packages.gz，套件按本机 glibc 选
 lyrapkg deb search editor
 lyrapkg deb info hello
-lyrapkg deb deps hello             # 递归依赖，缺了就退出 1
+lyrapkg deb deps hello             # 递归依赖；缺依赖或 glibc 不够都退出 1
 lyrapkg deb install hello
 lyrapkg deb install --force hello  # 允许覆盖已存在的文件
 lyrapkg deb remove hello
 ```
 
-依赖按 `Depends` 的名字递归解析，版本约束（`libc6 (>= 2.34)`）目前忽略——只回答
-“在不在”，不回答“版本够不够”。找不到的依赖会一次列全：
+依赖按 `Depends` 的名字递归解析。强制检查的只有一条：`libc6 (>= X)`。目标根的
+glibc 不够，整份计划在下载第一个包之前就被拒绝；`libc6`、`libc-bin` 是地基，
+不安装，也不能 `deb remove`。其它版本约束（`libssl3 (>= 3.0.0)` 之类）仍然只
+回答“在不在”。
 
-```
-lyrapkg: missing dependencies: libfoo libbar
-```
-
-镜像默认是清华的 Debian bookworm，改 `/etc/lyrapkg.conf` 或环境变量即可：
+套件不是写死的：≥2.41 用 trixie，≥2.36 用 bookworm，≥2.31 用 bullseye。也可以
+自己钉住，但 glibc 门槛照过：
 
 ```
 LYRAPKG_DEB_URL=https://mirrors.tuna.tsinghua.edu.cn/debian
@@ -433,9 +434,13 @@ lyrapkg rpm install https://.../which-2.21-20.el8.x86_64.rpm
 3. **`--root` 遇到 usrmerge 会绕**。Debian 的 `/lib` 是指向 `usr/lib` 的链接，
    解到临时根时符号链接的解析和真实根不同；装到 `/` 没有这个问题。
 
-最重要的现实：Lyra 不是 Debian。装进来的包如果依赖 glibc 的 ABI，Lyra 的
-musl/自建运行时并不提供；`hello` 能解包，但能不能跑取于它依赖什么。这个工具
-解决的是“取包和解包”，不是“把 Debian 装进 Lyra”。
+只解析 `Depends`，还没读 `Pre-Depends`。
+
+最重要的现实：Lyra 不是 Debian。系统里的 glibc 是随 Xorg 带进来的那一份（2.39），
+Deb 的包只能按它挑；`libc6` 自己永远不进这个根。`hello` 这种只要求 2.14 的包解完
+就能跑；要求比目标根更新的 glibc 的包会被直接拒绝——装了也只会得到
+`version 'GLIBC_2.36' not found`。这个工具解决的是“取合适的包并解包”，不是
+“把 Debian 装进 Lyra”。
 
 公开仓库是 `repo/` 的一份静态副本，放在 GitHub Pages：
 

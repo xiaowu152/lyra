@@ -86,6 +86,7 @@ make -s VARIANT=latest xapps       # 只重编 X 版组件目录与安装器
 | `wm/widgets.c` | 桌面小组件：`widgets[]` 表、开关面板、眼睛、拖动、配置读写 |
 | `wm/wm.h` | 上面三个 .c 共享的画布原语、调色板、屏幕几何与回调 |
 | `wm/lyra-fm.c` | 文件管理器；位置栏（主目录/桌面/根/仓库/光盘），接受 argv 路径 |
+| `src/lyrapkg` | 组件目录的包管理器：`.lpkg`、Deb 远端、RPM 解包。Deb 的套件按目标根 glibc 选，`libc6` 永不安装 |
 | `variants/*.mk` | 分支变量：内核、字体档、是否带 X11、ISO 名 |
 
 ## 5. 设计语言（别自作主张）
@@ -171,5 +172,6 @@ make -s VARIANT=latest xapps       # 只重编 X 版组件目录与安装器
 - ❌ 提交 `keys/lyra.key`、`vendor/`、`dist/`、`mobile/`、`build/`
 - ❌ 未脱敏的聊天原文、token、内网地址写进仓库
 - ❌ 全局 sed 式配色替换（白底事故的根源）
+- ❌ 把 `libc6`/`libc-bin` 当普通 Deb 依赖装；Deb 依赖只看名字、不比对目标根 glibc
 - ❌ 在没截图/没跑通的情况下宣布"完成"
 - ❌ 替用户决定版本号、仓库可见性、许可证

@@ -190,21 +190,89 @@ cmd_installed() {
 
 # ---------------------------------------------------------------- deb
 # A Debian repository is an index (Packages) plus a pool of .deb files.
-# We read the index, resolve Depends by name (version constraints are
-# ignored), and unpack data.tar.* - no dpkg database, no maintainer
-# scripts.  The default suite is Debian bookworm because its packages use
-# xz, which busybox tar reads; Ubuntu's zstd payloads are refused with a
-# clear message instead of a tar error.
+# We read the index, resolve Depends by name (only libc6's floor is
+# enforced), and unpack data.tar.* - no dpkg database, no maintainer
+# scripts.
+#
+# The suite follows the glibc on the target: bookworm binaries need 2.36
+# and bullseye ones need 2.31, so a 2.31 machine gets bullseye without
+# being told.  That matters because a binary linked for a newer glibc
+# fails at exec with "version `GLIBC_2.36' not found", and worse, pulling
+# bookworm's libc6 onto this image would replace the loader that Xorg,
+# xterm and every Lyra binary are already linked against.  libc6 itself
+# is therefore never installed; packages that demand a newer libc than
+# the target has are refused before anything is unpacked.
 DEB_URL=${LYRAPKG_DEB_URL:-https://mirrors.tuna.tsinghua.edu.cn/debian}
-DEB_SUITE=${LYRAPKG_DEB_SUITE:-bookworm}
+DEB_SUITE_PIN=${LYRAPKG_DEB_SUITE:-}
+DEB_SUITE=
 DEB_COMP=${LYRAPKG_DEB_COMP:-main}
 DEB_ARCH=${LYRAPKG_DEB_ARCH:-amd64}
 DEB_DIR=$DB/deb
+DEB_ROOT=/
+DEB_LIBC=
 
 deb_field() {   # paragraph field
     local p f
     p=$1; f=$2
     printf '%s\n' "$p" | sed -n "s/^$f: //p" | head -1
+}
+
+# --- what libc does the target actually have -----------------------
+# A glibc prints its version in the banner of the .so itself, so reading
+# the file is enough - we never execute a foreign loader.
+deb_libc_file() {   # root -> path of the libc inside it
+    local r f
+    r=${1%/}
+    for f in lib/x86_64-linux-gnu/libc.so.6 lib64/libc.so.6 lib/libc.so.6 \
+             usr/lib/x86_64-linux-gnu/libc.so.6 usr/lib64/libc.so.6; do
+        [ -f "$r/$f" ] && { printf '%s\n' "$r/$f"; return 0; }
+    done
+    return 1
+}
+
+deb_libc() {    # glibc version of the target root, cached
+    local f v
+    [ -n "$DEB_LIBC" ] && { printf '%s\n' "$DEB_LIBC"; return 0; }
+    if ! f=$(deb_libc_file "$DEB_ROOT"); then
+        # Staging directory: fall back to the machine we are running on.
+        f=$(deb_libc_file /) || return 1
+    fi
+    v=$(sed -n 's/.*release version \([0-9][0-9.]*\).*/\1/p' "$f" | head -1)
+    [ -n "$v" ] || v=$(sed -n 's/.*GLIBC \([0-9][0-9.]*\).*/\1/p' "$f" | head -1)
+    v=$(printf '%s' "$v" | sed 's/\.*$//')
+    [ -n "$v" ] || return 1
+    DEB_LIBC=$v
+    printf '%s\n' "$v"
+}
+
+ver_ge() {      # ver_ge A B -> true when A >= B
+    awk -v a="$1" -v b="$2" 'BEGIN {
+        na = split(a, x, "."); nb = split(b, y, ".")
+        for (i = 1; i <= 4; i++) {
+            p = (i <= na) ? x[i] + 0 : 0
+            q = (i <= nb) ? y[i] + 0 : 0
+            if (p > q) exit 0
+            if (p < q) exit 1
+        }
+        exit 0
+    }'
+}
+
+# Debian suite whose libc is not newer than the machine's.
+deb_suite() {
+    local l s v n
+    [ -n "$DEB_SUITE_PIN" ] && { printf '%s\n' "$DEB_SUITE_PIN"; return 0; }
+    [ -n "$DEB_SUITE" ] && { printf '%s\n' "$DEB_SUITE"; return 0; }
+    l=$(deb_libc) || err "no glibc under $DEB_ROOT: cannot choose a Debian suite"
+    for s in 2.41:trixie 2.36:bookworm 2.31:bullseye 2.28:buster; do
+        v=${s%%:*}; n=${s#*:}
+        if ver_ge "$l" "$v"; then
+            DEB_SUITE=$n
+            printf '%s\n' "$n"
+            return 0
+        fi
+    done
+    err "glibc $l is older than any Debian suite this tool knows"
 }
 
 deb_para() {    # name -> one paragraph
@@ -227,6 +295,28 @@ deb_deps_of() { # paragraph -> names, first alternative only
     done | sort -u
 }
 
+deb_libc_req() {    # paragraph -> highest "libc6 (>= X)" floor it declares
+    local d
+    d=$(deb_field "$1" Depends)
+    [ -n "$d" ] || return 0
+    printf '%s\n' "$d" | tr ',' '\n' | while IFS= read -r alt; do
+        alt=${alt%%|*}
+        v=$(printf '%s' "$alt" | sed -n 's/.*(>= *\([0-9][0-9.]*\).*/\1/p')
+        n=$(printf '%s' "$alt" | sed 's/([^)]*)//g; s/:any//g; s/[[:space:]]//g')
+        [ "$n" = libc6 ] && [ -n "$v" ] && printf '%s\n' "$(printf '%s' "$v" | sed 's/\.*$//')"
+    done | sort -t. -k1,1n -k2,2n -k3,3n | tail -1
+}
+
+# libc6 is not a package to install here, it is the ground the image
+# stands on.  Its binaries were linked against the loader already on the
+# disk, and the matching libc-bin tools are part of the base too.
+deb_is_base() {
+    case "$1" in
+        libc6|libc-bin|libc6-dev|libc-dev-bin|linux-libc-dev) return 0 ;;
+    esac
+    return 1
+}
+
 DEB_SEEN=""; DEB_ORDER=""; DEB_MISSING=""
 
 deb_visit() {
@@ -234,6 +324,7 @@ deb_visit() {
     name=$1
     case " $DEB_SEEN " in *" $name "*) return 0 ;; esac
     DEB_SEEN="$DEB_SEEN $name"
+    deb_is_base "$name" && return 0
     p=$(deb_para "$name")
     if [ -z "$p" ]; then
         DEB_MISSING="$DEB_MISSING $name"
@@ -307,17 +398,29 @@ deb_install_one() { # paragraph, root, force
     date > "$DEB_DIR/installed/$name"
 }
 
+# The index belongs to a suite; installing into a root with an older
+# glibc must not silently reuse an index fetched for a newer one.
+deb_index_ok() {
+    [ -s "$DEB_DIR/Packages" ] || return 1
+    [ "$(cat "$DEB_DIR/suite" 2>/dev/null)" = "$(deb_suite)" ]
+}
+
 cmd_deb_update() {
+    local suite l
+    suite=$(deb_suite) || exit 1
     mkdir -p "$DEB_DIR"
-    rel="dists/$DEB_SUITE/$DEB_COMP/binary-$DEB_ARCH/Packages.gz"
+    l=$(deb_libc) || l="unknown"
+    say "glibc $l -> debian $suite"
+    rel="dists/$suite/$DEB_COMP/binary-$DEB_ARCH/Packages.gz"
     say "fetching $DEB_URL/$rel"
     fetch "$DEB_URL/$rel" "$DEB_DIR/Packages.gz" || err "cannot fetch the Debian index"
     gunzip -c "$DEB_DIR/Packages.gz" > "$DEB_DIR/Packages" || err "corrupt index"
+    printf '%s\n' "$suite" > "$DEB_DIR/suite"
     say "index: $(grep -c '^Package: ' "$DEB_DIR/Packages") packages"
 }
 
 cmd_deb_search() {
-    [ -s "$DEB_DIR/Packages" ] || cmd_deb_update
+    deb_index_ok || cmd_deb_update
     awk -v k="$1" '
         /^Package: / { name = $2 }
         /^Description: / { if (index(name, k) || index($0, k)) print name " - " substr($0, 14) }
@@ -325,21 +428,45 @@ cmd_deb_search() {
 }
 
 cmd_deb_info() {
-    [ -s "$DEB_DIR/Packages" ] || cmd_deb_update
+    local req l
+    deb_index_ok || cmd_deb_update
     p=$(deb_para "$1")
     [ -n "$p" ] || err "no such Debian package: $1"
     printf '%s\n' "$p" | sed -n 's/^\(Package\|Version\|Architecture\|Depends\|Installed-Size\|Filename\|Description\): /\1  /p'
+    req=$(deb_libc_req "$p")
+    l=$(deb_libc) || l="unknown"
+    say "glibc: this system $l, package needs ${req:-any}"
+}
+
+# Sets DEB_BAD to the packages whose libc floor the target does not meet.
+deb_check_libc() {  # order, libc
+    local name p req
+    DEB_BAD=""
+    [ -n "$2" ] || return 0
+    for name in $1; do
+        p=$(deb_para "$name")
+        [ -n "$p" ] || continue
+        req=$(deb_libc_req "$p")
+        [ -n "$req" ] || continue
+        ver_ge "$2" "$req" || DEB_BAD="$DEB_BAD $name(>=$req)"
+    done
 }
 
 cmd_deb_deps() {
-    [ -s "$DEB_DIR/Packages" ] || cmd_deb_update
+    local l
+    deb_index_ok || cmd_deb_update
     DEB_SEEN=""; DEB_ORDER=""; DEB_MISSING=""
     deb_visit "$1"
     say "order:$DEB_ORDER"
+    l=$(deb_libc) || l=""
+    deb_check_libc "$DEB_ORDER" "$l"
+    [ -z "$DEB_BAD" ] || say "incompatible:$DEB_BAD (glibc $l)"
     [ -z "$DEB_MISSING" ] || { say "missing:$DEB_MISSING"; exit 1; }
+    [ -z "$DEB_BAD" ] || exit 1
 }
 
 cmd_deb_install() {
+    local l root
     force=0; root=/
     while [ $# -gt 0 ]; do
         case "$1" in
@@ -349,13 +476,20 @@ cmd_deb_install() {
         esac
     done
     [ -n "$1" ] || err "which Debian package?"
-    [ -s "$DEB_DIR/Packages" ] || cmd_deb_update
+    DEB_ROOT=$root; DEB_LIBC=""; DEB_SUITE=""
+    deb_index_ok || cmd_deb_update
     mkdir -p "$root"
 
     DEB_SEEN=""; DEB_ORDER=""; DEB_MISSING=""
     deb_visit "$1"
-    [ -z "$DEB_MISSING" ] || err "missing dependencies:$DEB_MISSING"
     say "plan:$DEB_ORDER"
+
+    # Nothing is fetched or unpacked until the whole plan fits this libc.
+    l=$(deb_libc) || err "no glibc under $root: a Debian binary cannot run here"
+    say "glibc $l, suite $(deb_suite)"
+    deb_check_libc "$DEB_ORDER" "$l"
+    [ -z "$DEB_BAD" ] || err "glibc $l is too old for:$DEB_BAD - nothing was installed"
+    [ -z "$DEB_MISSING" ] || err "missing dependencies:$DEB_MISSING"
 
     DEB_DONE=""
     for name in $DEB_ORDER; do
@@ -381,6 +515,7 @@ cmd_deb_install() {
 cmd_deb_remove() {
     local name f p
     name=$1
+    deb_is_base "$name" && err "$name is part of the base system; not removable"
     f="$DEB_DIR/installed/$name.files"
     [ -f "$f" ] || err "$name is not installed (deb)"
     while IFS= read -r p; do
