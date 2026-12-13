@@ -56,6 +56,10 @@ lyrapkg: glibc 2.31 is too old for: needs36(>=2.36) - nothing was installed
 `incompatible:` 列出来再退出 1；`deb info` 多一行
 `glibc: this system 2.39, package needs 2.34`。
 
+下载缓存按索引里的 SHA256 校验。上一次中断留下的 `.deb` 如果来自另一个套件，
+校验不过就丢掉重下，不会被当成这次的包解开——这个坑是测试时真的踩到的：
+bullseye 的 `hello 2.10-2` 躺在那儿，bookworm 的计划照样打印 `hello 2.10-3`。
+
 ## 实测
 
 目标根放一份 2.31 的 libc 横幅，用清华 bullseye 索引：

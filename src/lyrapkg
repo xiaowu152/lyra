@@ -500,6 +500,12 @@ cmd_deb_install() {
         fn=$(deb_field "$p" Filename)
         sha=$(deb_field "$p" SHA256)
         t="/tmp/lyrapkg-$name.deb"
+        # A .deb left behind by an interrupted run can be from another
+        # suite entirely; its checksum decides whether it can be reused.
+        if [ -n "$sha" ] && [ -f "$t" ] && \
+           ! echo "$sha  $t" | sha256sum -c - >/dev/null 2>&1; then
+            rm -f "$t"
+        fi
         if [ ! -f "$t" ]; then
             say "fetching $name $ver"
             fetch "$DEB_URL/$fn" "$t" || { rm -f "$t"; err "download failed: $name"; }
