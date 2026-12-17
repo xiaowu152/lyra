@@ -186,67 +186,86 @@ static void gather_info(void) {
 }
 
 /* ------------------------------------------------------------------ */
-/* network: load the stock Arch e1000 module and configure the           */
-/* user-mode network QEMU hands us                                       */
+/* drivers: there is no udev here, so ask every bus what it carries     */
 /* ------------------------------------------------------------------ */
-/* The Arch kernels keep ata_piix (the IDE controller our virtual disk hangs
-   off) as a module; without it there is no /dev/sda to install onto.  The
-   minimal kernel has it built in, so a missing file is not an error. */
-static void load_mod(const char *path) {
-    int fd = open(path, O_RDONLY);
-    if (fd < 0) return;
-    long r = syscall(SYS_finit_module, fd, "", 0);
-    if (r < 0) dbg("mod %s: errno %d\n", path, errno);
-    close(fd);
+/* The image ships a broad module set in /lib/modules/<release>/ with
+   modules.dep and modules.alias written by busybox depmod at build time.
+   Every device the kernel already enumerated has a modalias file; hand it
+   to busybox modprobe, which matches the alias and loads the module and
+   its dependencies.  A module only loads when hardware for it is present,
+   so a QEMU guest does not pay for amdgpu.  Modules with no device to
+   announce them (vfat, xfs, ...) are pulled in by the kernel's own
+   /sbin/modprobe call at mount time. */
+static int try_modprobe(const char *what) {
+    pid_t p = fork();
+    if (p < 0) return -1;
+    if (p == 0) {
+        int dn = open("/dev/null", O_RDWR);
+        if (dn >= 0) { dup2(dn, 0); dup2(dn, 1); dup2(dn, 2); }
+        char *av[] = { "modprobe", "-q", (char *)what, NULL };
+        execv("/sbin/modprobe", av);
+        _exit(127);
+    }
+    int st = 0;
+    while (waitpid(p, &st, 0) < 0 && errno == EINTR) {}
+    return st;
 }
 
-/* One list per kind of hardware.  A module that is not there costs one
-   failed finit_module call and nothing else, so the lists can be generous:
-   a laptop and a server will each ignore most of them.  Order is dependency
-   order - the kernel does not resolve it for us, because there is no udev
-   and no modprobe. */
-static const char *const STORAGE_MODS[] = {
-    /* NVMe and USB storage are modules; AHCI, SATA, SCSI and the USB host
-       controllers are built into the Arch kernel, so a SATA or NVMe machine
-       has its disk before this list runs. */
-    "/lib/nvme-keyring.ko", "/lib/nvme-auth.ko", "/lib/nvme-core.ko", "/lib/nvme.ko",
-    "/lib/ata_piix.ko", "/lib/ata_generic.ko",
-    "/lib/usb-storage.ko", "/lib/uas.ko",
-    "/lib/cdrom.ko", "/lib/sr_mod.ko", "/lib/isofs.ko",
-    NULL
+/* Loaded whether or not a device is in sysfs right now: a USB stick that
+   enumerates a second later has to find usb-storage already attached. */
+static const char *const BASE_MODS[] = {
+    "nvme", "ata_piix", "ata_generic", "usb-storage", "uas",
+    "sr_mod", "cdrom", "isofs", NULL
 };
 
-static const char *const NIC_MODS[] = {
-    "/lib/mii.ko", "/lib/mdio_bus.ko", "/lib/libphy.ko", "/lib/mdio_devres.ko",
-    "/lib/pps_core.ko", "/lib/ptp.ko",
-    "/lib/r8169.ko", "/lib/e1000e.ko", "/lib/8139too.ko", "/lib/e1000.ko",
-    "/lib/failover.ko", "/lib/net_failover.ko", "/lib/virtio_net.ko",
-    NULL
-};
-
-/* usbhid, hid and the xHCI controller are built in here; psmouse is not.
-   The extra names cost one failed open() on a kernel that has them built
-   in, and save a rebuild on one that does not. */
-static const char *const INPUT_MODS[] = {
-    "/lib/hid.ko", "/lib/usbhid.ko",
-    "/lib/xhci_hcd.ko", "/lib/xhci_pci.ko",
-    "/lib/psmouse.ko",
-    NULL
-};
-
-static void load_list(const char *const *v) {
-    for (int i = 0; v[i]; i++) load_mod(v[i]);
+static void mods_probe(void) {
+    static char seen[96][160];
+    int nseen = 0, n = 0;
+    if (access("/sbin/modprobe", X_OK) != 0) return;
+    for (int i = 0; BASE_MODS[i]; i++) try_modprobe(BASE_MODS[i]);
+    DIR *bus = opendir("/sys/bus");
+    if (!bus) return;
+    struct dirent *b;
+    while ((b = readdir(bus))) {
+        if (b->d_name[0] == '.') continue;
+        char dir[320];
+        snprintf(dir, sizeof dir, "/sys/bus/%s/devices", b->d_name);
+        DIR *d = opendir(dir);
+        if (!d) continue;
+        struct dirent *e;
+        while ((e = readdir(d))) {
+            if (e->d_name[0] == '.') continue;
+            char path[512], alias[160];
+            snprintf(path, sizeof path, "%s/%s/modalias", dir, e->d_name);
+            read_file(path, alias, sizeof alias);
+            char *nl = strchr(alias, '\n');
+            if (nl) *nl = 0;
+            if (!alias[0] || strlen(alias) >= sizeof seen[0]) continue;
+            /* Leave PCI display devices to simpledrm/efifb.  A DRM driver
+               that binds takes the firmware framebuffer away; if its probe
+               then fails (vmwgfx on QEMU's SVGA2, amdgpu without firmware)
+               the machine has no /dev/fb0 and the desktop cannot start.
+               The modesetting X driver works on simpledrm too; virtio-gpu
+               announces itself on the virtio bus and still loads. */
+            if (strstr(alias, "bc03sc")) continue;
+            int dup = 0;
+            for (int i = 0; i < nseen; i++)
+                if (!strcmp(seen[i], alias)) { dup = 1; break; }
+            if (dup) continue;
+            if (nseen < (int)(sizeof seen / sizeof seen[0]))
+                strcpy(seen[nseen++], alias);
+            try_modprobe(alias);
+            n++;
+        }
+        closedir(d);
+    }
+    closedir(bus);
+    dbg("mods: %d device aliases probed\n", n);
 }
 
-/* Disk and CD-ROM.  The Arch kernels ship every controller as a module:
-   without one of the first four there is no disk to install onto, and
-   without sr_mod/isofs the installer cannot read the files off the disc.
-   The minimal kernel builds them in, so a missing file is not an error. */
+/* Disk and CD-ROM: wait for the nodes instead of sleeping a number that
+   is wrong on both a fast and a slow machine. */
 static void disk_setup(void) {
-    load_list(STORAGE_MODS);
-    /* A USB disk needs a moment to enumerate; an IDE one is there already.
-       Ask for the nodes instead of sleeping a number that is wrong on both
-       a fast and a slow machine. */
     for (int i = 0; i < 25; i++) {
         if (access("/dev/sr0", F_OK) == 0 && access("/dev/sda", F_OK) == 0) break;
         usleep(80000);
@@ -299,12 +318,7 @@ static int find_root(char *out, size_t n) {
 
 static void boot_from_disk(void) {
     mkdir("/sysroot", 0755);
-    load_list(STORAGE_MODS);
-    /* the Arch kernels carry ext2/ext3/ext4 as one module */
-    load_mod("/lib/crc16.ko");
-    load_mod("/lib/mbcache.ko");
-    load_mod("/lib/jbd2.ko");
-    load_mod("/lib/ext4.ko");
+    /* mods_probe() has already run: the disk controller is live */
     for (int i = 0; i < 30; i++) {
         if (access("/dev/sda", F_OK) == 0 || access("/dev/vda", F_OK) == 0 ||
             access("/dev/nvme0n1", F_OK) == 0) break;
@@ -385,7 +399,6 @@ static void net_configure(const char *ifname) {
 }
 
 static void net_setup(void) {
-    load_list(NIC_MODS);
     usleep(200000);
 
     char ifname[24] = "";
@@ -403,11 +416,10 @@ static void net_setup(void) {
     net_configure(ifname);
 }
 
-/* USB input: the Arch kernels build usbcore and the HID core in, but the
-   host controller and usbhid itself are modules.  Without them a laptop's
-   built-in keyboard is invisible and the machine looks bricked. */
+/* USB input: usbcore, HID and xHCI are built into the Arch kernels; a
+   PS/2 touchpad still needs psmouse.  mods_probe() already matched the
+   serio modalias, this is only the settle delay for the input nodes. */
 static void input_setup(void) {
-    load_list(INPUT_MODS);
     usleep(180000);
 }
 
@@ -727,6 +739,7 @@ int main(int argc, char **argv) {
     }
 
     dbg("init start, mounting done\n");
+    mods_probe();
     /* lyra.root=auto only exists on an installed disk.  Hand the machine
        to the root that lives there before drawing anything: the second
        stage is this same binary, running from / on the data partition. */

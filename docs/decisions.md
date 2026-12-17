@@ -4,6 +4,32 @@
 
 ---
 
+## 2026-12-17 · 1.4.8：大批驱动，按 modalias 用 busybox modprobe 加载
+
+**背景**：1.4.7 只带 26 个模块，真机上的 NVMe、新网卡、USB 键鼠、VM 显卡都靠运气。
+用户要求“集成一大堆驱动，让真机也可以用，还有 VM 和 VB 虚拟机也可以用”。
+
+**决策**：
+- 内核跟到 Arch 当前包：latest 7.3.7-arch1-1、stable 6.18.67-1-lts；模块提取清单
+  扩到 194/196 个（存储、文件系统、有线网卡、显示、输入、虚拟机）。
+- 不再在 `init.c` 写死模块名数组。构建时 `busybox depmod -b rootfs <release>` 生成
+  `modules.dep`/`modules.alias`，模块放 `/lib/modules/<release>/`，`/sbin/modprobe`
+  指向 busybox；启动时 `init` 扫 `/sys/bus/*/devices/*/modalias` 逐个 `modprobe`。
+  基础存储模块（nvme/ata_piix/usb-storage/uas/sr_mod/cdrom/isofs）无条件预载，
+  晚枚举的 U 盘也能绑定；文件系统模块由内核 mount 时的 `request_module` 拉起。
+- **PCI 显示类设备（`bc03sc`）不自动探测**。`vmwgfx` 在 QEMU SVGA2 上会先摘掉
+  simpledrm 再探测失败（-38），`/dev/fb0` 消失；没有固件的 amdgpu 同理。保留
+  simpledrm/efifb，X 的 modesetting 照样工作。virtio-gpu 在 virtio 总线，正常加载。
+  DRM 模块仍随盘，可手动 `modprobe`。
+
+**理由**：写死清单每加一个驱动就要改 C 并重排依赖；modalias + modprobe 让内核包
+自带的 `modules.alias` 决定匹配，只有真硬件才占内存。显示则相反——framebuffer
+是 Lyra 的地板，不能让一个探测失败的 GPU 驱动把地板抽走。
+
+**代价**：模块从 4.7 MB 涨到 115 MB，ISO 60 → 86.5 MB，开机多约 2 秒。
+
+---
+
 ## 2026-12-13 · Deb 包按目标根的 glibc 选，libc6 不装
 
 **背景**：1.4.6 的 Deb 路径把版本约束全部忽略，`lyrapkg deb install hello` 的

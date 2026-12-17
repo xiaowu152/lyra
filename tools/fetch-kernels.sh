@@ -44,7 +44,7 @@ fetch_one() {
     echo "$branch: $(stat -c%s "$dir/vmlinuz") bytes kernel, $(ls "$dir"/*.ko | wc -l) modules"
 }
 
-fetch_one latest linux-7.3.6.arch1-1-x86_64.pkg.tar.zst 7.3.6-arch1-1
-fetch_one stable linux-lts-6.18.65-1-x86_64.pkg.tar.zst 6.18.65-1-lts
+fetch_one latest linux-7.3.7.arch1-1-x86_64.pkg.tar.zst 7.3.7-arch1-1
+fetch_one stable linux-lts-6.18.67-1-x86_64.pkg.tar.zst 6.18.67-1-lts
 
 echo "done. minimal kernel: KSRC=<kernel source> tools/build-kernel.sh"

@@ -10,8 +10,8 @@ Lyra 是一个自己画界面的小发行版。PID 1、登录页、桌面、窗�
 安装器、组件目录、字体渲染，全是 `src/` 和 `wm/` 里的 C 代码；内核、BusyBox、
 Xorg、GRUB 是别人的二进制。三个分支共用同一份源码，差异只在 `variants/*.mk`。
 
-- `latest` — Arch 7.3.6 内核 + X11，约 60 MB
-- `stable` — Arch 6.18 LTS + X11，约 59 MB
+- `latest` — Arch 7.3.7 内核 + X11，约 87 MB（194 个模块）
+- `stable` — Arch 6.18.67 LTS + X11，约 84 MB（196 个模块）
 - `minimal` — 自建 6.18 tinyconfig，无 X，约 19 MB
 
 **Live 与安装版的区别是根在哪。** Live 的 `/` 是 initramfs（内存），没有登录页。
@@ -88,6 +88,7 @@ make -s VARIANT=latest xapps       # 只重编 X 版组件目录与安装器
 | `wm/lyra-fm.c` | 文件管理器；位置栏（主目录/桌面/根/仓库/光盘），接受 argv 路径 |
 | `src/lyrapkg` | 组件目录的包管理器：`.lpkg`、Deb 远端、RPM 解包。Deb 的套件按目标根 glibc 选，`libc6` 永不安装 |
 | `variants/*.mk` | 分支变量：内核、字体档、是否带 X11、ISO 名 |
+| `tools/extract-modules.py` | 从 Arch 内核包提取模块清单 + 依赖闭包到 `vendor/<branch>/` |
 
 ## 5. 设计语言（别自作主张）
 
@@ -173,5 +174,7 @@ make -s VARIANT=latest xapps       # 只重编 X 版组件目录与安装器
 - ❌ 未脱敏的聊天原文、token、内网地址写进仓库
 - ❌ 全局 sed 式配色替换（白底事故的根源）
 - ❌ 把 `libc6`/`libc-bin` 当普通 Deb 依赖装；Deb 依赖只看名字、不比对目标根 glibc
+- ❌ 在 `init.c` 里写死驱动清单；模块走 `/lib/modules/<release>/` + busybox depmod/modprobe + modalias
+- ❌ 自动探测 PCI 显示类设备（modalias 含 `bc03sc`）——探测失败会带走 simpledrm/fb0
 - ❌ 在没截图/没跑通的情况下宣布"完成"
 - ❌ 替用户决定版本号、仓库可见性、许可证

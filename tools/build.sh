@@ -33,7 +33,7 @@ fi
 make -s VARIANT="$VARIANT" "build/$VARIANT/init"
 
 rm -rf rootfs iso
-mkdir -p rootfs/{bin,dev,proc,sys,tmp,root,etc,lib}
+mkdir -p rootfs/{bin,dev,proc,sys,tmp,root,etc,lib,sbin}
 cp "build/$VARIANT/init" rootfs/init
 # a home that looks like a home: the desktop scans /root/Desktop, and the
 # file manager's 主目录 place expects the usual folders to exist
@@ -95,14 +95,16 @@ if [ "$WITH_X11" = 1 ] && [ -d vendor/x11 ]; then
     echo "x11    : $(du -sh vendor/x11 | cut -f1) ($(find vendor/x11 -type f | wc -l) files)"
 fi
 
-# Every module the branch ships, not a hand-picked few.  The storage,
-# input and network lists in init load what exists and ignore the rest, so
-# a machine with an NVMe disk or a Realtek NIC works without a rebuild.
+# Every module the branch ships, in /lib/modules/<release>/ with the
+# modules.dep and modules.alias busybox depmod generates.  init probes each
+# device's modalias and busybox modprobe resolves dependencies; the kernel
+# itself calls /sbin/modprobe when a filesystem module is needed later.
 if [ -n "$KMOD" ]; then
-    for m in "vendor/$BRANCH"/*.ko; do
-        [ -e "$m" ] && cp "$m" rootfs/lib/
-    done
-    echo "mods   : $(ls rootfs/lib/*.ko 2>/dev/null | wc -l) modules, $(du -sh rootfs/lib | cut -f1)"
+    mkdir -p "rootfs/lib/modules/$KVER" rootfs/sbin
+    cp "vendor/$BRANCH"/*.ko "rootfs/lib/modules/$KVER/"
+    ./vendor/busybox depmod -b rootfs "$KVER"
+    ln -sfn ../bin/busybox rootfs/sbin/modprobe
+    echo "mods   : $(ls "rootfs/lib/modules/$KVER"/*.ko | wc -l) modules, $(du -sh rootfs/lib/modules | cut -f1)"
 fi
 chmod +x rootfs/init rootfs/bin/busybox
 

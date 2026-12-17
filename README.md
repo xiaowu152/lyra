@@ -1,6 +1,6 @@
 # Lyra
 
-> **1.4.7** · 2026-12-13
+> **1.4.8** · 2026-12-17
 >
 > 桌面不再是壁纸：主目录、桌面、文件系统、光盘和 `~/Desktop` 里的东西都以图标
 > 出现；右下角有一双跟着指针转的眼睛，可以拖、可以关、右键桌面就是小组件列表。
@@ -8,6 +8,8 @@
 > RPM 支持直接 URL 解包，仓库级依赖解析暂不做（索引 78 MB）。
 > 1.4.7 给 Deb 加了 glibc 门槛：套件按目标根的 glibc 选，`libc6` 永不安装，
 > 计划里任何一条版本不够就一个文件都不解。
+> 1.4.8 把内核模块扩到约两百个（存储、文件系统、有线网卡、输入、虚拟机），
+> 启动时按设备的 modalias 交给 busybox modprobe，只有真硬件才加载。
 > 装到硬盘的系统，根在 ext2 上；Live 无密码；组件目录在 Live 里只是任务清单。
 > 没有 udev、没有无线、没有合成器，具体边界见 [已知限制](#已知限制)。
 
@@ -16,8 +18,8 @@
 
 | 分支 | 内核 | ISO | 定位 |
 |---|---|---|---|
-| `latest` | Linux **7.3.6**-arch1-1 · Arch 预编译 | 60 MB | 上游最新 + X11 桌面 |
-| `stable` | Linux **6.18.65**-1-lts · Arch 预编译 | 59 MB | LTS 长期支持 + X11 桌面 |
+| `latest` | Linux **7.3.7**-arch1-1 · Arch 预编译 | 86 MB | 上游最新 + X11 桌面 |
+| `stable` | Linux **6.18.67**-1-lts · Arch 预编译 | 84 MB | LTS 长期支持 + X11 桌面 |
 | `minimal` | Linux **6.18.63** · 自建 tinyconfig，SMP | **19 MB** | 没有 X，纯自绘桌面 |
 
 三个分支共用同一份 `src/`，差异全部收在 `variants/*.mk` 的几行变量里：
@@ -92,8 +94,9 @@ QEMU 每 `screendump` 一帧都会让 vCPU 停一下，可客户机的时钟不�
 是重绘整页。
 
 PS/2 这条路在两个地方不一样。自建的 minimal 内核把 i8042 和 psmouse 都编进去了，
-开箱即有。Arch 的内核只把 i8042 编进去，psmouse 是模块，所以 ISO 里必须带上
-`psmouse.ko`；少了这一个文件，端口在、设备不在，看起来就像"系统不支持鼠标"。
+开箱即有。Arch 的内核只把 i8042 编进去，psmouse 是模块：ISO 把整套模块放在
+`/lib/modules/<release>/`，`init` 读到 serio 设备的 modalias 后交给 busybox
+`modprobe` 加载；少了这一步，端口在、设备不在，看起来就像“系统不支持鼠标”。
 
 配这个模块时踩到一个坑：`finit_module()` 返回 0 不代表设备已经出现。驱动注册成
 功，probe 还要几百毫秒，`/dev/input/event*` 才会多出一个节点。第一版只 `usleep`
@@ -317,8 +320,10 @@ X 起不来的时候（没有 `vendor/x11`、或者服务器自己退了）这�
 
 ## 网络
 
-开机时 `init` 按清单加载网卡模块（e1000 / e1000e / r8169 / 8139too /
-virtio-net），找第一个不是 `lo` 的接口，然后交给 busybox 的 `udhcpc`——
+开机时 `init` 先扫 `/sys/bus/*/devices/*/modalias`，让 busybox `modprobe` 按
+`modules.alias` 选网卡驱动（Intel/Realtek/Broadcom/Atheros 的几十种有线网卡，
+以及 virtio-net、vmxnet3、hv_netvsc），找第一个不是 `lo` 的接口，然后交给
+busybox 的 `udhcpc`——
 不是自己写 DHCP 协议，而是自己写那个十行的 lease 脚本：`bound` 时配地址、
 配默认路由、把 `$dns` 写进 `/etc/resolv.conf`。
 
@@ -470,9 +475,9 @@ https://xiaowu152.github.io/lyra/repo/
 
 | 方式 | 面向 | 装什么 | 预计占用 |
 |---|---|---|---|
-| 典型安装 | 台式机 | 系统 + 全部五个组件 | 约 130 MB |
-| 便携安装 | 笔记本 | 系统 + nano / Lua / dropbear | 约 125 MB |
-| 袖珍安装 | 什么都不装 | 只有系统本体，目录页仍在 | 约 120 MB |
+| 典型安装 | 台式机 | 系统 + 全部五个组件 | 约 245 MB |
+| 便携安装 | 笔记本 | 系统 + nano / Lua / dropbear | 约 240 MB |
+| 袖珍安装 | 什么都不装 | 只有系统本体，目录页仍在 | 约 235 MB |
 
 组件不再打成一个 initramfs。安装器把选中的包直接解到目标盘的根上，和在运行中的
 系统里 `lyrapkg install` 的结果一模一样；同时把 `/media/repo` 复制到 `/repo`，
@@ -483,8 +488,8 @@ Live 会话里自己装过的组件也会一起带过去——模式自带的加
 
 ## 三个分支分别怎么来的
 
-**latest** — 从 Arch 官方仓库拿 `linux` 包，`vmlinuz` 和 `e1000.ko` 原样塞进 ISO。
-不 patch、不重编、不签名，`uname -a` 里就是 Arch 自己的编译时间。
+**latest** — 从 Arch 官方仓库拿 `linux` 包，`vmlinuz` 和 194 个模块原样塞进 ISO。
+不 patch、不重编，`uname -a` 里就是 Arch 自己的编译时间。
 
 **stable** — 同样的做法，换 `linux-lts` 包。6.18 是 LTS 线，只进安全修复和回归修复。
 
@@ -512,21 +517,23 @@ btrfs/xfs、绝大多数网卡驱动和文件系统。XZ 压缩，`CC_OPTIMIZE_F
 
 | | latest | stable | minimal |
 |---|---|---|---|
-| 内核（签过名） | 17.4 MB | 16.4 MB | 3.0 MB |
+| 内核（签过名） | 17.5 MB | 16.5 MB | 3.0 MB |
 | init（静态，含字库、开机页、安装器与组件目录） | 5.0 MB | 5.0 MB | 2.7 MB |
-| 内核模块（NVMe、USB 存储、四种网卡） | 4.7 MB | 4.7 MB | – |
+| 内核模块（194 / 196 个，解压后） | 115 MB | 109 MB | – |
 | HTTPS 客户端（mbedTLS，静态） | – | – | 1.8 MB |
-| initramfs.cpio.gz（含 X11 层和四个 X 客户端，解压约 63 MB） | 31.3 MB | 31.3 MB | 5.4 MB |
+| initramfs.cpio.gz（含 X11 层、客户端和模块，解压约 185 MB / 178 MB） | 57.8 MB | 56.5 MB | 5.4 MB |
 | 组件仓库（5 个包 + 索引） | 1.7 MB | 1.7 MB | 1.7 MB |
 | 安装器要写的 GRUB 组件 | 177 KB | 177 KB | 177 KB |
 | GRUB 主题（位图 + 三号字体） | 0.4 MB | 0.4 MB | 0.4 MB |
 | UEFI 链（ESP：shim + GRUB + MokManager + 证书） | 4.5 MB | 4.5 MB | 4.5 MB |
-| **ISO** | **60 MB** | **59 MB** | **19 MB** |
+| **ISO** | **86 MB** | **84 MB** | **19 MB** |
 
-X11 层加上四个 X 客户端（wm、文件管理器、组件目录、安装器）让 latest 的解压根
-从 24 MB 长到约 63 MB，这是"能跑别的软件、还能把它们放进窗口"的价钱；压缩后
-31 MB。模块再加 4.7 MB——NVMe、USB 存储和三种真实网卡，换的是"装到真机上有磁盘"。
-`minimal` 不带 X，19 MB——其中 4.5 MB 是 UEFI 那条链，系统本体仍然只有 8 MB。
+X11 层加上四个 X 客户端（wm、文件管理器、组件目录、安装器）让解压根从 24 MB 长到
+约 63 MB，这是"能跑别的软件、还能把它们放进窗口"的价钱。1.4.8 又加了 115 MB 的
+内核模块（压缩进 initramfs 约 26 MB）——NVMe、几十种有线网卡、文件系统、输入设备、
+虚拟机和显卡驱动，换的是"装到真机上有磁盘、有网、有键鼠"。
+`minimal` 不带 X 也不带模块，19 MB——其中 4.5 MB 是 UEFI 那条链，系统本体仍然只有
+8 MB。
 
 1.0 的 init 从 4.4 MB 涨到 5.0 MB：终端里多了一套 16×17 的中文字库（4441 字，
 0.6 MB），登录页多了 sha256，init 自己能写 X 配置、跑 DHCP。
@@ -585,11 +592,14 @@ dropbear / ncurses / zlib），一次编完落到 `build/components-out/`，再�
 私钥同样不进 git；换一台机器构建要重新生成一对，或者把旧的一对带过去——
 证书换了，机器上的注册也要重做。
 
-`fetch-kernels.sh` 从清华镜像拉 `linux-7.3.6.arch1-1` 和 `linux-lts-6.18.65-1`
-两个 150 MB 的包，只取 `vmlinuz` 和 25 个模块。模块清单不是手写的：`modules.dep`
+`fetch-kernels.sh` 从清华镜像拉 `linux-7.3.7.arch1-1` 和 `linux-lts-6.18.67-1`
+两个 150 MB 的包，只取 `vmlinuz` 和约 195 个模块。要带哪些名字写在 `extract-modules.py` 的清单里，依赖不必手写：`modules.dep`
 在 Arch 的包里根本不存在（`depmod` 在安装后才跑），所以 `tools/extract-modules.py`
 从每个 `.ko` 的 `.modinfo` 里读 `depends=`，自己算依赖闭包——这也是为什么
 `nvme-core` 会带上 `nvme-auth` 和 `nvme-keyring`，而 `r8169` 会带上 `libphy`。
+模块落到 `vendor/<branch>/` 后，`build.sh` 把它们放进 `/lib/modules/<release>/`，
+再调 busybox `depmod` 生成 `modules.dep` 与 `modules.alias`；`init` 在启动时读每个
+设备的 modalias 交给 `/sbin/modprobe`，不需要在 C 里写模块名。
 
 ## UEFI 与安全启动
 
@@ -887,15 +897,19 @@ nano 在 Lyra 终端里 `03-nano.png`、F5 关动画 `04-anim-off.png`、X 桌�
 
 **硬件**——这一节决定它能不能装在你的机器上：
 
-- 磁盘：IDE/SATA（`ata_piix`、`ahci`）、NVMe、USB 存储都认。没有硬件 RAID
-  卡驱动，也没有 iSCSI
-- 输入：PS/2 与 USB 键鼠。触摸板的绝对坐标能用，手势和多点触控不能
-- 网络：e1000 / e1000e / r8169 / 8139too / virtio-net。没有 Intel 无线
-  （`iwlwifi`）、没有 Realtek 无线、没有蓝牙
-- 显示：X 用 `modesetting`，没有 3D，没有硬件视频解码。framebuffer 支持
-  16 / 24 / 32 bpp
-- **没有 udev**：模块在启动时按清单加载，开机之后插上的 U 盘、网卡、键鼠
-  不会被认出来，要重启
+- 磁盘：IDE/SATA（`ata_piix`、`ahci`、各种 PATA）、NVMe（含 Intel VMD）、
+  USB 存储/`uas`、SD 卡读卡器（`sdhci*`、`rtsx*`）都认；`megaraid_sas`、
+  `mpt3sas`、`aacraid`、`hpsa`、`smartpqi` 几张常见 RAID 卡也带了。没有 iSCSI
+- 输入：PS/2、USB HID、I2C-HID 触摸板。手势和多点触控没有用户态支持
+- 网络：几十种有线网卡（Intel、Realtek、Broadcom、Atheros、Marvell、VIA、SiS）
+  加 USB 网卡（r8152、ax88179、asix、cdc_ether/ncm）和虚拟机的 virtio-net /
+  vmxnet3 / hv_netvsc。没有无线（没固件、没 wpa_supplicant）、没有蓝牙
+- 显示：framebuffer 来自 simpledrm/efifb，X 用 `modesetting`，virtio-gpu 会
+  加载并把分辨率调起来。PCI 显卡的 DRM 驱动（i915/amdgpu/radeon/nouveau/...）
+  随盘携带但默认不自动加载——探测失败会带走 framebuffer；没有 GPU 固件，
+  没有 3D，没有硬件视频解码。framebuffer 支持 16 / 24 / 32 bpp
+- **没有 udev**：模块在启动时按设备的 modalias 加载，开机之后插上的 U 盘、网卡、
+  键鼠不会被认出来，要重启；开机前就插好的 U 盘由预载的 usb-storage 接住
 - `minimal` 没有模块支持，驱动全内建；内核有 SMP 和 ACPI，但没有 X11 层
 
 **系统**：
@@ -982,8 +996,8 @@ lyra/
 ├── keys/               Secure Boot 密钥与证书（lyra.key 不进 git）
 ├── vendor/             预编译内核与模块（fetch-kernels.sh 获取）
 │   ├── efi/            shim + GRUB + MokManager（fetch-efi.sh 获取）
-│   ├── latest/         vmlinuz + 25 个模块（7.3.6）
-│   ├── stable/         vmlinuz + 26 个模块（6.18.65-lts）
+│   ├── latest/         vmlinuz + 194 个模块（7.3.7）
+│   ├── stable/         vmlinuz + 196 个模块（6.18.67-lts）
 │   ├── minimal/        bzImage（自建，SMP + ACPI + USB）
 │   └── ca-certificates.crt  HTTPS 用的 Mozilla 根证书
 ├── repo/               组件仓库：index + pkgs/*.tar.gz（build-components.sh 生成）
